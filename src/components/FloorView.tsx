@@ -1,0 +1,167 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { Permission, PublicRestaurantState, StaffMember, TableState } from '../types/restaurant';
+import { ApiCallFn } from '../types/api';
+import { StaffPerformanceModal } from './StaffPerformanceModal';
+import { ReceiptPayload, ThermalReceiptModal } from './ThermalReceiptModal';
+import { FloorMetricsStrip } from './floor/FloorMetricsStrip';
+import { FloorTableGrid } from './floor/FloorTableGrid';
+import { IncomingOrdersQueue } from './floor/IncomingOrdersQueue';
+import { BestWorkersSection } from './floor/BestWorkersSection';
+import { TableDetailDrawer } from './floor/TableDetailDrawer';
+
+interface FloorViewProps {
+  state: PublicRestaurantState;
+  hasPermission: (p: Permission) => boolean;
+  apiCall: ApiCallFn;
+  onOpenGuestTable: (tableId: string) => void;
+}
+
+export const FloorView: React.FC<FloorViewProps> = ({
+  state,
+  hasPermission,
+  apiCall,
+  onOpenGuestTable,
+}) => {
+  const [selectedTableId, setSelectedTableId] = useState<string | null>(null);
+  const [nowTick, setNowTick] = useState(Date.now());
+  const [receiptPayload, setReceiptPayload] = useState<ReceiptPayload | null>(null);
+  const [perfTarget, setPerfTarget] = useState<StaffMember | null>(null);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTick(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const currency = state.settings.currency;
+
+  const availableZones = useMemo(() => {
+    const base =
+      Array.isArray(state.tableZones) && state.tableZones.length > 0
+        ? [...state.tableZones]
+        : [
+            'Main Hall',
+            'Family Tables',
+            'Just Gents Tables',
+            'Just Ladies Tables',
+            'Outdoor Tables',
+            'Room Tables',
+          ];
+    for (const t of state.tables) {
+      if (t.zone && !base.includes(t.zone)) base.push(t.zone);
+    }
+    return base;
+  }, [state.tableZones, state.tables]);
+
+  const pendingOrders = useMemo(
+    () => state.orders.filter((o) => o.status === 'pending_staff'),
+    [state.orders]
+  );
+
+  const helpTables = useMemo(
+    () => state.tables.filter((t) => t.waiterCall.active),
+    [state.tables]
+  );
+
+  const selectedTable: TableState | null = useMemo(
+    () => state.tables.find((t) => t.id === selectedTableId) || null,
+    [state.tables, selectedTableId]
+  );
+
+  const waiters = useMemo(
+    () => state.staff.filter((s) => ['waiter', 'manager', 'owner'].includes(s.role)),
+    [state.staff]
+  );
+
+  const formatTimer = (ms: number | null) => {
+    if (!ms) return '00:00';
+    const sec = Math.max(0, Math.floor((nowTick - ms) / 1000));
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  };
+
+  const occupiedCount = state.tables.filter((t) => t.status !== 'free').length;
+
+  return (
+    <div className="space-y-6">
+      <FloorMetricsStrip
+        qrOnlineCount={state.tables.filter((t) => t.qrActive).length}
+        totalTables={state.tables.length}
+        occupiedCount={occupiedCount}
+        pendingOrdersCount={pendingOrders.length}
+        helpTablesCount={helpTables.length}
+      />
+
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-6 items-start">
+        <FloorTableGrid
+          tables={state.tables}
+          orders={state.orders}
+          staff={state.staff}
+          availableZones={availableZones}
+          occupiedCount={occupiedCount}
+          currency={currency}
+          hasPermission={hasPermission}
+          apiCall={apiCall}
+          formatTimer={formatTimer}
+          onSelectTable={setSelectedTableId}
+          onOpenGuestTable={onOpenGuestTable}
+        />
+
+        <IncomingOrdersQueue
+          pendingOrders={pendingOrders}
+          helpTables={helpTables}
+          currency={currency}
+          hasPermission={hasPermission}
+          apiCall={apiCall}
+          formatTimer={formatTimer}
+        />
+      </div>
+
+      <BestWorkersSection
+        state={state}
+        nowTick={nowTick}
+        currency={currency}
+        onSelectStaff={setPerfTarget}
+      />
+
+      {selectedTable && (
+        <TableDetailDrawer
+          selectedTable={selectedTable}
+          tables={state.tables}
+          orders={state.orders}
+          waiters={waiters}
+          customers={state.customers || []}
+          availableZones={availableZones}
+          currency={currency}
+          gstPct={state.settings.gstPct ?? 0}
+          serviceChargePct={state.settings.serviceChargePct ?? 0}
+          hasPermission={hasPermission}
+          apiCall={apiCall}
+          formatTimer={formatTimer}
+          onClose={() => setSelectedTableId(null)}
+          onSelectTable={setSelectedTableId}
+          onOpenGuestTable={onOpenGuestTable}
+          onOpenReceipt={setReceiptPayload}
+        />
+      )}
+
+      {perfTarget && (
+        <StaffPerformanceModal
+          staff={perfTarget}
+          state={state}
+          nowTick={nowTick}
+          onClose={() => setPerfTarget(null)}
+        />
+      )}
+
+      {receiptPayload && (
+        <ThermalReceiptModal
+          payload={receiptPayload}
+          settings={state.settings}
+          branches={state.branches}
+          onClose={() => setReceiptPayload(null)}
+        />
+      )}
+    </div>
+  );
+};

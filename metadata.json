@@ -1,0 +1,6 @@
+{
+  "name": "WebSoln Labs — Restaurant OS",
+  "description": "Complete restaurant management platform with live QR table ordering, kitchen display system, guest entertainment zone, inventory tracking, role-based permissions, and real-time sales analytics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,296 @@
+import React from 'react';
+import { AlertTriangle, BellRing, Check, CheckCircle2, Clock, X } from 'lucide-react';
+import { ApiCallFn } from '../../types/api';
+import { Order, Permission, StaffMember, TableState } from '../../types/restaurant';
+import { URDU_WAITER_REASONS, URDU_ZONES } from '../../utils/urduGuestCopy';
+
+interface WaiterAlertsPanelProps {
+  selectedWaiter: StaffMember | undefined;
+  canManageFloor: boolean;
+  hasPermission: (p: Permission) => boolean;
+  currency: string;
+  allBroadcastAlerts: TableState[];
+  awaitingGuestConfirm: TableState[];
+  myPendingOrders: Order[];
+  lastAcceptedDispatch: {
+    tableId: string;
+    tableLabel: string;
+    waiterName: string;
+    employeeCode: string;
+    acceptedAt: number;
+  } | null;
+  setLastAcceptedDispatch: (
+    val: {
+      tableId: string;
+      tableLabel: string;
+      waiterName: string;
+      employeeCode: string;
+      acceptedAt: number;
+    } | null
+  ) => void;
+  formatTimer: (ts: number | null) => string;
+  apiCall: ApiCallFn;
+}
+
+export const WaiterAlertsPanel: React.FC<WaiterAlertsPanelProps> = ({
+  selectedWaiter,
+  canManageFloor,
+  hasPermission,
+  currency,
+  allBroadcastAlerts,
+  awaitingGuestConfirm,
+  myPendingOrders,
+  lastAcceptedDispatch,
+  setLastAcceptedDispatch,
+  formatTimer,
+  apiCall,
+}) => {
+  return (
+    <div className="space-y-5">
+      {lastAcceptedDispatch && (
+        <div className="bg-emerald-50 border-2 border-emerald-300 rounded-xl p-4 flex items-start justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
+            <div className="space-y-1 text-xs">
+              <div className="font-extrabold text-emerald-950">
+                Dispatch Confirmed · {lastAcceptedDispatch.tableLabel} Accepted!
+              </div>
+              <div className="text-emerald-900">
+                Waiter:{' '}
+                <strong>{lastAcceptedDispatch.waiterName}</strong>{' '}
+                <span className="font-mono font-bold px-1.5 py-0.5 rounded bg-emerald-800 text-white">
+                  ID: {lastAcceptedDispatch.employeeCode}
+                </span>
+              </div>
+              <div className="text-[11px] text-emerald-800">
+                Baqi sab waiters ka alert khatam kar diya gaya hai aur guest ko aap ka Name &amp; ID bhej diya gaya hai.
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setLastAcceptedDispatch(null)}
+            className="p-1 text-emerald-700 hover:text-emerald-950"
+            aria-label="Dismiss dispatch banner"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      <div className="bg-white border border-gray-200 rounded-xl p-5 space-y-4">
+        <div className="flex items-center justify-between gap-2 pb-3 border-b border-gray-100">
+          <div className="flex items-center gap-2">
+            <BellRing className="w-4 h-4 text-[#8B1E3F]" />
+            <div>
+              <h3 className="text-sm font-bold text-gray-900">
+                Broadcast Table Alerts (All Waiters) · تمام ویٹرز کے لیے کال الرٹس
+              </h3>
+              <p className="text-[11px] text-gray-500">
+                Jo waiter free ho wo OK kare — OK hote hi baqi waiters se alert khatam ho jayega.
+              </p>
+            </div>
+          </div>
+          <span className="font-mono text-xs font-bold text-[#8B1E3F] shrink-0">
+            {allBroadcastAlerts.length} Active
+          </span>
+        </div>
+
+        {allBroadcastAlerts.length === 0 ? (
+          <div className="py-6 text-center text-xs text-gray-500">
+            No active calls on any table right now · ابھی کسی ٹیبل پر ویٹر کال نہیں ہے۔
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {allBroadcastAlerts.map((t) => {
+              const urReason = URDU_WAITER_REASONS[t.waiterCall.reason] || t.waiterCall.reason;
+              const guestDenied = t.waiterCall.guestConfirmed === 'no';
+              const isMyTable = t.assignedWaiterId === selectedWaiter?.id;
+              return (
+                <div
+                  key={t.id}
+                  className={`p-4 rounded-xl border space-y-3 ${
+                    guestDenied
+                      ? 'border-red-300 bg-red-50'
+                      : isMyTable
+                      ? 'border-[#8B1E3F]/30 bg-rose-50/40'
+                      : 'border-amber-200 bg-amber-50/70'
+                  }`}
+                >
+                  {guestDenied && (
+                    <div className="flex items-center gap-2 text-xs font-bold text-red-700">
+                      <AlertTriangle className="w-4 h-4 shrink-0" />
+                      <span>
+                        Guest tapped NO! Please go to {t.label} now · مہمان نے نہیں کہا ہے، فوراً پہنچیں!
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-extrabold text-gray-900">
+                          {t.label} ({t.id}) · {t.zone}
+                        </span>
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                            isMyTable
+                              ? 'bg-[#8B1E3F] text-white'
+                              : 'bg-gray-900 text-white'
+                          }`}
+                        >
+                          {isMyTable ? 'Your Table · آپ کی ٹیبل' : 'Open Call · جو فری ہو OK کرے'}
+                        </span>
+                      </div>
+                      <div className="text-xs text-gray-600 mt-0.5">
+                        {URDU_ZONES[t.zone] || t.zone}
+                      </div>
+                      <div className="text-xs font-semibold text-[#8B1E3F] mt-1">
+                        {t.waiterCall.reason} · {urReason}
+                      </div>
+                    </div>
+                    <div className="px-2.5 py-1 rounded-lg bg-white border border-red-200 text-red-700 font-mono tabular-nums text-xs font-bold inline-flex items-center gap-1 shrink-0">
+                      <Clock className="w-3.5 h-3.5" />
+                      <span>{formatTimer(t.waiterCall.requestedAt)}</span>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={!canManageFloor}
+                    onClick={async () => {
+                      const res = await apiCall<{
+                        waiterId: string;
+                        waiterName: string;
+                        employeeCode: string;
+                        tableLabel: string;
+                      }>(
+                        `/api/tables/${t.id}/arrived`,
+                        'POST',
+                        { waiterId: selectedWaiter?.id },
+                        `Accepted ${t.label} as ${selectedWaiter?.name} (${
+                          selectedWaiter?.employeeCode || selectedWaiter?.id
+                        }). Other waiters cleared!`
+                      );
+                      if (res.ok && res.data) {
+                        setLastAcceptedDispatch({
+                          tableId: t.id,
+                          tableLabel: res.data.tableLabel || t.label,
+                          waiterName: res.data.waiterName || selectedWaiter?.name || 'Waiter',
+                          employeeCode:
+                            res.data.employeeCode ||
+                            selectedWaiter?.employeeCode ||
+                            selectedWaiter?.id ||
+                            '',
+                          acceptedAt: Date.now(),
+                        });
+                      }
+                    }}
+                    className="w-full min-h-[46px] rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center justify-center gap-2 disabled:opacity-40"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>
+                      OK · I&apos;m Coming / Arrived ({selectedWaiter?.name} ·{' '}
+                      {selectedWaiter?.employeeCode || selectedWaiter?.id})
+                    </span>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {awaitingGuestConfirm.length > 0 && (
+          <div className="pt-3 border-t border-gray-100 space-y-2">
+            <div className="text-xs font-bold text-gray-700">
+              Your Active Dispatch · مہمان کی تصدیق کا انتظار ({awaitingGuestConfirm.length})
+            </div>
+            {awaitingGuestConfirm.map((t) => (
+              <div
+                key={t.id}
+                className="p-3 rounded-xl bg-sky-50 border border-sky-200 flex flex-wrap items-center justify-between gap-2 text-xs"
+              >
+                <div className="space-y-0.5">
+                  <div>
+                    <span className="font-bold text-gray-900">{t.label}</span>
+                    <span className="text-sky-900 ml-2 font-semibold">
+                      {t.waiterCall.arrivedByStaffName || selectedWaiter?.name}{' '}
+                      <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-sky-800 text-white">
+                        {t.waiterCall.arrivedByEmployeeCode || selectedWaiter?.employeeCode}
+                      </span>
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-sky-800">
+                    Alert cleared from other waiters · Guest notified with your Name &amp; ID
+                  </div>
+                </div>
+                <span className="font-mono text-[11px] font-semibold text-sky-700 shrink-0">
+                  Pending Yes/No
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Pending Orders on Waiter's Tables */}
+      {myPendingOrders.length > 0 && (
+        <div className="bg-white border border-gray-200 rounded-xl p-5 space-y-3">
+          <h3 className="text-sm font-bold text-gray-900">
+            New Guest Orders Ready to Approve ({myPendingOrders.length})
+          </h3>
+          <div className="space-y-2.5">
+            {myPendingOrders.map((order) => (
+              <div
+                key={order.id}
+                className="p-3.5 rounded-xl border border-amber-200 bg-amber-50/60 space-y-2 text-xs"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-gray-900">
+                    {order.tableLabel} · {order.orderNumber}
+                  </span>
+                  <span className="font-mono font-bold text-gray-900">
+                    {currency}
+                    {order.total}
+                  </span>
+                </div>
+                <div className="text-gray-600">
+                  {order.items.map((i) => `${i.qty}× ${i.name}`).join(', ')}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={!hasPermission('orders:accept')}
+                    onClick={() =>
+                      apiCall(
+                        `/api/orders/${order.id}/accept`,
+                        'POST',
+                        {},
+                        `Order ${order.orderNumber} sent to Kitchen.`
+                      )
+                    }
+                    className="flex-1 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-40"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Accept &amp; Send to Kitchen</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!hasPermission('orders:accept')}
+                    onClick={() =>
+                      apiCall(`/api/orders/${order.id}/reject`, 'POST', {}, 'Order declined.')
+                    }
+                    className="p-2 rounded-lg border border-gray-200 bg-white text-gray-600 hover:text-red-700"
+                    aria-label="Decline order"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
