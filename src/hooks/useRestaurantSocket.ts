@@ -654,15 +654,17 @@ export function useRestaurantSocket() {
           headers,
           body: body !== undefined ? JSON.stringify(body) : undefined,
         });
-        const data = await res.json();
-        if (!res.ok) {
+        const parsed = await parseJsonSafe<T & { error?: string; state?: PublicRestaurantState }>(res);
+        if (!parsed.ok || !parsed.data) {
           if (res.status === 401 && tokenRef.current) {
             tokenRef.current = null;
             setActiveStaff(null);
           }
-          pushToast('error', data.error || 'Action failed.');
-          return { ok: false, error: data.error };
+          const errMsg = parsed.errorText || 'Action failed.';
+          pushToast('error', errMsg);
+          return { ok: false, error: errMsg };
         }
+        const data = parsed.data;
         if (data.state) {
           inspectLowStockTransitions(data.state);
           setState(data.state);
