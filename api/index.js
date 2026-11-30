@@ -1,43 +1,8 @@
-var __create = Object.create;
-var __defProp = Object.defineProperty;
-var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
-var __getOwnPropNames = Object.getOwnPropertyNames;
-var __getProtoOf = Object.getPrototypeOf;
-var __hasOwnProp = Object.prototype.hasOwnProperty;
-var __export = (target, all) => {
-  for (var name in all)
-    __defProp(target, name, { get: all[name], enumerable: true });
-};
-var __copyProps = (to, from, except, desc) => {
-  if (from && typeof from === "object" || typeof from === "function") {
-    for (let key of __getOwnPropNames(from))
-      if (!__hasOwnProp.call(to, key) && key !== except)
-        __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
-  }
-  return to;
-};
-var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
-  // If the importer is in node compatibility mode or this is not an ESM
-  // file that has been converted to a CommonJS file using a Babel-
-  // compatible transform (i.e. "__esModule" has not been set), then set
-  // "default" to the CommonJS "module.exports" for node compatibility.
-  isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
-  mod
-));
-var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
-
-// server/vercel-entry.ts
-var vercel_entry_exports = {};
-__export(vercel_entry_exports, {
-  default: () => handler
-});
-module.exports = __toCommonJS(vercel_entry_exports);
-
 // server/app.ts
-var import_express = __toESM(require("express"), 1);
+import express from "express";
 
 // server/store/authStaffService.ts
-var import_crypto2 = __toESM(require("crypto"), 1);
+import crypto2 from "crypto";
 
 // src/types/restaurant.ts
 var DEFAULT_PAYROLL_RULES = {
@@ -58,42 +23,42 @@ var DEFAULT_PAYROLL_RULES = {
 };
 
 // server/store/crypto.ts
-var import_crypto = __toESM(require("crypto"), 1);
+import crypto from "crypto";
 var IS_VERCEL = Boolean(process.env.VERCEL || process.env.VERCEL_ENV || process.env.NOW_REGION);
 var DEFAULT_SERVER_SECRET = sha256Hex(
   `howweb-labs-secret:${process.env.VERCEL_PROJECT_ID || process.env.VERCEL_PROJECT_PRODUCTION_URL || "howweb-labs-restaurant-os-default-secret"}`
 );
-var SESSION_SECRET = process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16 ? process.env.SESSION_SECRET : IS_VERCEL ? DEFAULT_SERVER_SECRET : import_crypto.default.randomBytes(32).toString("hex");
+var SESSION_SECRET = process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16 ? process.env.SESSION_SECRET : IS_VERCEL ? DEFAULT_SERVER_SECRET : crypto.randomBytes(32).toString("hex");
 function sha256Hex(value) {
-  return import_crypto.default.createHash("sha256").update(value).digest("hex");
+  return crypto.createHash("sha256").update(value).digest("hex");
 }
 function hashPin(pin, existingSalt) {
-  const salt = existingSalt || import_crypto.default.randomBytes(16).toString("hex");
-  const derived = import_crypto.default.scryptSync(pin, salt, 64).toString("hex");
+  const salt = existingSalt || crypto.randomBytes(16).toString("hex");
+  const derived = crypto.scryptSync(pin, salt, 64).toString("hex");
   return { hash: derived, salt };
 }
 function verifyPinHash(pin, hash, salt) {
-  const derived = import_crypto.default.scryptSync(pin, salt, 64);
+  const derived = crypto.scryptSync(pin, salt, 64);
   const stored = Buffer.from(hash, "hex");
   if (derived.length !== stored.length) return false;
-  return import_crypto.default.timingSafeEqual(derived, stored);
+  return crypto.timingSafeEqual(derived, stored);
 }
 function signStaffToken(staffId, deviceId) {
   const issuedAt = Date.now();
   const payload = Buffer.from(
     JSON.stringify({ staffId, deviceId: deviceId || null, issuedAt })
   ).toString("base64url");
-  const sig = import_crypto.default.createHmac("sha256", SESSION_SECRET).update(payload).digest("base64url");
+  const sig = crypto.createHmac("sha256", SESSION_SECRET).update(payload).digest("base64url");
   return `${payload}.${sig}`;
 }
 function verifyStaffToken(token) {
   if (!token || !token.includes(".")) return null;
   const [payload, sig] = token.split(".");
   if (!payload || !sig) return null;
-  const expectedSig = import_crypto.default.createHmac("sha256", SESSION_SECRET).update(payload).digest("base64url");
+  const expectedSig = crypto.createHmac("sha256", SESSION_SECRET).update(payload).digest("base64url");
   const a = Buffer.from(sig);
   const b = Buffer.from(expectedSig);
-  if (a.length !== b.length || !import_crypto.default.timingSafeEqual(a, b)) return null;
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
   try {
     const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
     if (typeof parsed.staffId === "string") {
@@ -110,17 +75,17 @@ function verifyStaffToken(token) {
 }
 function signDeviceCookieToken(deviceId, secret) {
   const payload = Buffer.from(JSON.stringify({ deviceId, secret })).toString("base64url");
-  const sig = import_crypto.default.createHmac("sha256", SESSION_SECRET).update(payload).digest("base64url");
+  const sig = crypto.createHmac("sha256", SESSION_SECRET).update(payload).digest("base64url");
   return `${payload}.${sig}`;
 }
 function verifyDeviceCookieToken(token) {
   if (!token || !token.includes(".")) return null;
   const [payload, sig] = token.split(".");
   if (!payload || !sig) return null;
-  const expectedSig = import_crypto.default.createHmac("sha256", SESSION_SECRET).update(payload).digest("base64url");
+  const expectedSig = crypto.createHmac("sha256", SESSION_SECRET).update(payload).digest("base64url");
   const a = Buffer.from(sig);
   const b = Buffer.from(expectedSig);
-  if (a.length !== b.length || !import_crypto.default.timingSafeEqual(a, b)) return null;
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
   try {
     const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
     if (typeof parsed.deviceId === "string" && typeof parsed.secret === "string") {
@@ -304,9 +269,9 @@ function createAuthStaffService(ctx) {
   const verifyOwnerPasscode = (passcode) => {
     const envCode = process.env.ADMIN_PASSCODE?.trim();
     if (envCode && envCode.length > 0) {
-      const a = import_crypto2.default.createHash("sha256").update(passcode).digest();
-      const b = import_crypto2.default.createHash("sha256").update(envCode).digest();
-      return import_crypto2.default.timingSafeEqual(a, b);
+      const a = crypto2.createHash("sha256").update(passcode).digest();
+      const b = crypto2.createHash("sha256").update(envCode).digest();
+      return crypto2.timingSafeEqual(a, b);
     }
     const owner = ctx.getStaffById("st-owner");
     if (!owner || !owner.hasPin || !owner.pinHash || !owner.pinSalt) return false;
@@ -389,9 +354,9 @@ function createAuthStaffService(ctx) {
     ctx.state.devicePairingTickets = (ctx.state.devicePairingTickets || []).filter(
       (t) => t.expiresAt > now
     );
-    const rawCode = `SG-${import_crypto2.default.randomBytes(3).toString("hex").toUpperCase()}`;
+    const rawCode = `SG-${crypto2.randomBytes(3).toString("hex").toUpperCase()}`;
     const ticket = {
-      id: `pair-${import_crypto2.default.randomUUID().slice(0, 8)}`,
+      id: `pair-${crypto2.randomUUID().slice(0, 8)}`,
       code: rawCode,
       codeHash: sha256Hex(rawCode),
       staffId: member.id,
@@ -422,8 +387,8 @@ function createAuthStaffService(ctx) {
     ctx.state.devicePairingTickets.splice(idx, 1);
     const member = ctx.getStaffById(ticket.staffId);
     if (!member) return { ok: false, error: "Assigned staff member no longer exists." };
-    const deviceSecret = import_crypto2.default.randomBytes(24).toString("hex");
-    const deviceId = `dev-${import_crypto2.default.randomUUID().slice(0, 8)}`;
+    const deviceSecret = crypto2.randomBytes(24).toString("hex");
+    const deviceId = `dev-${crypto2.randomUUID().slice(0, 8)}`;
     const device = {
       id: deviceId,
       staffId: member.id,
@@ -457,8 +422,8 @@ function createAuthStaffService(ctx) {
       return { ok: false, error: "Owner must sign in using the Owner Master Passcode." };
     }
     const now = Date.now();
-    const deviceSecret = import_crypto2.default.randomBytes(24).toString("hex");
-    const deviceId = `dev-${import_crypto2.default.randomUUID().slice(0, 8)}`;
+    const deviceSecret = crypto2.randomBytes(24).toString("hex");
+    const deviceId = `dev-${crypto2.randomUUID().slice(0, 8)}`;
     const device = {
       id: deviceId,
       staffId: member.id,
@@ -580,7 +545,7 @@ function createAuthStaffService(ctx) {
     member.tipsEarned = (member.tipsEarned || 0) + safeAmount;
     if (!Array.isArray(ctx.state.salaryTransactions)) ctx.state.salaryTransactions = [];
     ctx.state.salaryTransactions.unshift({
-      id: `sal-tx-${import_crypto2.default.randomUUID().slice(0, 6)}`,
+      id: `sal-tx-${crypto2.randomUUID().slice(0, 6)}`,
       staffId: member.id,
       staffName: member.name,
       type: "reward",
@@ -637,7 +602,7 @@ function createAuthStaffService(ctx) {
     }
     if (!Array.isArray(ctx.state.salaryTransactions)) ctx.state.salaryTransactions = [];
     const tx = {
-      id: `sal-tx-${import_crypto2.default.randomUUID().slice(0, 6)}`,
+      id: `sal-tx-${crypto2.randomUUID().slice(0, 6)}`,
       staffId: member.id,
       staffName: member.name,
       type: input.type,
@@ -655,7 +620,7 @@ function createAuthStaffService(ctx) {
     return { ok: true, staff: pub, transaction: tx };
   };
   const createStaffMember = (input) => {
-    const id = `st-${import_crypto2.default.randomUUID().slice(0, 6)}`;
+    const id = `st-${crypto2.randomUUID().slice(0, 6)}`;
     let hasPin = false;
     let pinHash = null;
     let pinSalt = null;
@@ -904,7 +869,7 @@ function createAuthStaffService(ctx) {
 }
 
 // server/store/financeCrmService.ts
-var import_crypto4 = __toESM(require("crypto"), 1);
+import crypto3 from "crypto";
 function checkTicTacToeWinner(board) {
   const lines = [
     [0, 1, 2],
@@ -949,7 +914,7 @@ function createFinanceCrmService(ctx) {
     );
     if (!cust) {
       cust = {
-        id: `cust-${import_crypto4.default.randomUUID().slice(0, 6)}`,
+        id: `cust-${crypto3.randomUUID().slice(0, 6)}`,
         name: String(input.customerName || "Guest Customer").trim() || "Guest Customer",
         phone: cleanPhone,
         address: input.deliveryAddress?.trim() || void 0,
@@ -1096,7 +1061,7 @@ function createFinanceCrmService(ctx) {
       for (const it of order.items) it.status = "served";
     }
     const payment = {
-      id: `pay-${import_crypto4.default.randomUUID().slice(0, 6)}`,
+      id: `pay-${crypto3.randomUUID().slice(0, 6)}`,
       receiptNumber: receiptNo,
       tableId: order.tableId,
       tableLabel: order.tableLabel,
@@ -1153,7 +1118,7 @@ function createFinanceCrmService(ctx) {
   };
   const createReservation = (input) => {
     const res = {
-      id: `res-${import_crypto4.default.randomUUID().slice(0, 6)}`,
+      id: `res-${crypto3.randomUUID().slice(0, 6)}`,
       guestName: input.guestName.trim(),
       phone: input.phone.trim(),
       partySize: Math.max(1, Math.min(20, input.partySize || 2)),
@@ -1244,7 +1209,7 @@ function createFinanceCrmService(ctx) {
     }
     const branch = ctx.getActiveBranch();
     const expense = {
-      id: `exp-${import_crypto4.default.randomUUID().slice(0, 6)}`,
+      id: `exp-${crypto3.randomUUID().slice(0, 6)}`,
       title: title.slice(0, 120),
       category: input.category || "Misc Petty Cash",
       amount,
@@ -1285,7 +1250,7 @@ function createFinanceCrmService(ctx) {
     }
     const opening = Math.max(0, Math.round(Number(input.openingBalance || 0)));
     const created = {
-      id: `sup-${import_crypto4.default.randomUUID().slice(0, 6)}`,
+      id: `sup-${crypto3.randomUUID().slice(0, 6)}`,
       name,
       phone: input.phone?.trim() || void 0,
       category: input.category?.trim() || "General Supplies",
@@ -1315,7 +1280,7 @@ function createFinanceCrmService(ctx) {
     supplier.balance = supplier.openingBalance + supplier.totalCredit - supplier.totalPaid;
     supplier.updatedAt = Date.now();
     const tx = {
-      id: `stx-${import_crypto4.default.randomUUID().slice(0, 6)}`,
+      id: `stx-${crypto3.randomUUID().slice(0, 6)}`,
       supplierId: supplier.id,
       supplierName: supplier.name,
       type: input.type,
@@ -1356,7 +1321,7 @@ function createFinanceCrmService(ctx) {
     const variance = actualCountedCash - expectedCashInDrawer;
     const branch = ctx.getActiveBranch();
     const report = {
-      id: `shf-${import_crypto4.default.randomUUID().slice(0, 6)}`,
+      id: `shf-${crypto3.randomUUID().slice(0, 6)}`,
       branchId: branch.id,
       branchName: branch.name,
       openedByStaffName: "Shift Cashier",
@@ -1403,7 +1368,7 @@ function createFinanceCrmService(ctx) {
       return { ok: true, customer: existing };
     }
     const created = {
-      id: `cust-${import_crypto4.default.randomUUID().slice(0, 6)}`,
+      id: `cust-${crypto3.randomUUID().slice(0, 6)}`,
       name,
       phone,
       address: input.address?.trim() || void 0,
@@ -1450,7 +1415,7 @@ function createFinanceCrmService(ctx) {
       return { ok: true, branch: existing };
     }
     const branch = {
-      id: `br-${import_crypto4.default.randomUUID().slice(0, 6)}`,
+      id: `br-${crypto3.randomUUID().slice(0, 6)}`,
       name,
       city: String(input.city || "Lahore").trim(),
       address: String(input.address || "").trim(),
@@ -1483,7 +1448,7 @@ function createFinanceCrmService(ctx) {
 }
 
 // server/store/floorOrderService.ts
-var import_crypto5 = __toESM(require("crypto"), 1);
+import crypto4 from "crypto";
 function buildOrderItemsFromCart(ctx, cartItems, maxBundleQty) {
   const orderItems = [];
   let subtotal = 0;
@@ -1524,7 +1489,7 @@ function buildOrderItemsFromCart(ctx, cartItems, maxBundleQty) {
         allocated += lineTotal2;
         const dishPrepMode2 = dish2.prepMode === "pre_made" ? "pre_made" : "cook_to_order";
         orderItems.push({
-          id: `oi-${import_crypto5.default.randomUUID().slice(0, 8)}`,
+          id: `oi-${crypto4.randomUUID().slice(0, 8)}`,
           menuItemId: dish2.id,
           name: `${dish2.name} (${deal.title})`,
           size: sz,
@@ -1559,7 +1524,7 @@ function buildOrderItemsFromCart(ctx, cartItems, maxBundleQty) {
     discountTotal += disc;
     const dishPrepMode = dish.prepMode === "pre_made" ? "pre_made" : "cook_to_order";
     orderItems.push({
-      id: `oi-${import_crypto5.default.randomUUID().slice(0, 8)}`,
+      id: `oi-${crypto4.randomUUID().slice(0, 8)}`,
       menuItemId: dish.id,
       name: dish.name,
       size,
@@ -1595,7 +1560,7 @@ function deductOrderRecipeInventory(ctx, order, actorLabel, now) {
       inv.totalOutAmount = Math.round((inv.totalOutAmount || 0) + deduction * inv.unitCost);
       inv.lastUpdatedAt = now;
       ctx.state.inventoryLogs.unshift({
-        id: `ilog-${import_crypto5.default.randomUUID().slice(0, 8)}`,
+        id: `ilog-${crypto4.randomUUID().slice(0, 8)}`,
         ingredientId: inv.id,
         ingredientName: inv.name,
         unit: inv.unit,
@@ -1844,7 +1809,7 @@ function createFloorOrderService(ctx) {
     }
     if (actingStaff?.role === "waiter") table.assignedWaiterId = actingStaff.id;
     ctx.state.waiterServiceLogs.unshift({
-      id: `wlog-${import_crypto5.default.randomUUID().slice(0, 8)}`,
+      id: `wlog-${crypto4.randomUUID().slice(0, 8)}`,
       waiterId,
       waiterName,
       tableId: table.id,
@@ -2187,7 +2152,7 @@ function createFloorOrderService(ctx) {
     const branch = ctx.getActiveBranch();
     const deliveryFee = orderType === "delivery" ? Math.max(0, Math.round(Number(input.deliveryFee ?? 100))) : 0;
     const order = {
-      id: `ord-${tokenSeq}-${import_crypto5.default.randomUUID().slice(0, 4)}`,
+      id: `ord-${tokenSeq}-${crypto4.randomUUID().slice(0, 4)}`,
       orderNumber,
       orderType,
       tokenNumber,
@@ -2226,7 +2191,7 @@ function createFloorOrderService(ctx) {
       );
       if (!existingCust) {
         ctx.state.customers.unshift({
-          id: `cust-${import_crypto5.default.randomUUID().slice(0, 6)}`,
+          id: `cust-${crypto4.randomUUID().slice(0, 6)}`,
           name: cleanName,
           phone: cleanPhone,
           address: cleanAddress,
@@ -2301,7 +2266,7 @@ function createFloorOrderService(ctx) {
       return { ok: true, rider: existing };
     }
     const created = {
-      id: `rid-${import_crypto5.default.randomUUID().slice(0, 6)}`,
+      id: `rid-${crypto4.randomUUID().slice(0, 6)}`,
       name,
       phone: String(input.phone || "").trim() || "+92 300 0000000",
       vehicleNumber: String(input.vehicleNumber || "").trim().toUpperCase() || "LHR-NEW",
@@ -2339,7 +2304,7 @@ function createFloorOrderService(ctx) {
 }
 
 // server/store/inventoryService.ts
-var import_crypto6 = __toESM(require("crypto"), 1);
+import crypto5 from "crypto";
 function syncMenuAvailabilityForIngredientHelper(ctx, ingredientId, nextQty) {
   if (nextQty > 0) {
     for (const dish of ctx.state.menu) {
@@ -2381,7 +2346,7 @@ function createInventoryService(ctx) {
       item.totalOutAmount = Math.round((item.totalOutAmount || 0) + outQty * item.unitCost);
     }
     ctx.state.inventoryLogs.unshift({
-      id: `ilog-${import_crypto6.default.randomUUID().slice(0, 8)}`,
+      id: `ilog-${crypto5.randomUUID().slice(0, 8)}`,
       ingredientId: item.id,
       ingredientName: item.name,
       unit: item.unit,
@@ -2438,7 +2403,7 @@ function createInventoryService(ctx) {
           existing.totalOutAmount = Math.round((existing.totalOutAmount || 0) + absDiff * unitCost);
         }
         ctx.state.inventoryLogs.unshift({
-          id: `ilog-${import_crypto6.default.randomUUID().slice(0, 8)}`,
+          id: `ilog-${crypto5.randomUUID().slice(0, 8)}`,
           ingredientId: existing.id,
           ingredientName: existing.name,
           unit: existing.unit,
@@ -2461,7 +2426,7 @@ function createInventoryService(ctx) {
     const prefix = cleanCategory.replace(/[^A-Za-z]/g, "").slice(0, 3).toUpperCase() || "STR";
     const seq = 100 + ctx.state.inventory.length + Math.floor(Math.random() * 90);
     const created = {
-      id: `ing-${import_crypto6.default.randomUUID().slice(0, 8)}`,
+      id: `ing-${crypto5.randomUUID().slice(0, 8)}`,
       name: cleanName,
       urduName: input.urduName?.trim() || void 0,
       sku: input.sku?.trim() || `${prefix}-${seq}`,
@@ -2482,7 +2447,7 @@ function createInventoryService(ctx) {
     ctx.state.inventory.unshift(created);
     if (quantity > 0) {
       ctx.state.inventoryLogs.unshift({
-        id: `ilog-${import_crypto6.default.randomUUID().slice(0, 8)}`,
+        id: `ilog-${crypto5.randomUUID().slice(0, 8)}`,
         ingredientId: created.id,
         ingredientName: created.name,
         unit: created.unit,
@@ -2533,7 +2498,7 @@ function createInventoryService(ctx) {
     }
     const safeReason = input.reason || (input.direction === "in" ? "Stock IN (Purchase)" : "Stock OUT (Kitchen Use)");
     ctx.state.inventoryLogs.unshift({
-      id: `ilog-${import_crypto6.default.randomUUID().slice(0, 8)}`,
+      id: `ilog-${crypto5.randomUUID().slice(0, 8)}`,
       ingredientId: item.id,
       ingredientName: item.name,
       unit: item.unit,
@@ -2574,7 +2539,7 @@ function createInventoryService(ctx) {
 }
 
 // server/store/menuAndReviewsService.ts
-var import_crypto7 = __toESM(require("crypto"), 1);
+import crypto6 from "crypto";
 function createMenuAndReviewsService(ctx) {
   const upsertMenuItem = (input) => {
     const resolvedChef = input.chefId ? ctx.getStaffById(input.chefId) : void 0;
@@ -2595,7 +2560,7 @@ function createMenuAndReviewsService(ctx) {
     }
     const price = Number(input.price || 180);
     const created = {
-      id: `menu-${import_crypto7.default.randomUUID().slice(0, 6)}`,
+      id: `menu-${crypto6.randomUUID().slice(0, 6)}`,
       name: input.name?.trim() || "Chef Special",
       category: input.category || "Starters",
       price,
@@ -2651,7 +2616,7 @@ function createMenuAndReviewsService(ctx) {
       return dish ? `${bi.qty}x ${dish.name}` : "";
     }).filter(Boolean).join(" + ");
     const created = {
-      id: `deal-${import_crypto7.default.randomUUID().slice(0, 6)}`,
+      id: `deal-${crypto6.randomUUID().slice(0, 6)}`,
       title: input.title?.trim() || "Special Combo Deal",
       urduTitle: input.urduTitle?.trim() || void 0,
       description: input.description?.trim() || autoDescription || "Special restaurant combo meal.",
@@ -2681,7 +2646,7 @@ function createMenuAndReviewsService(ctx) {
     const waiter = ctx.getStaffById(input.waiterId) || ctx.state.staff.find((s) => s.role === "waiter") || ctx.state.staff[0];
     if (!waiter) return { ok: false, error: "Waiter not found." };
     const review = {
-      id: `wrev-${import_crypto7.default.randomUUID().slice(0, 8)}`,
+      id: `wrev-${crypto6.randomUUID().slice(0, 8)}`,
       waiterId: waiter.id,
       waiterName: waiter.name,
       tableId: table.id,
@@ -2707,7 +2672,7 @@ function createMenuAndReviewsService(ctx) {
     if (!chef) return { ok: false, error: "Chef not found." };
     const dish = input.dishId ? ctx.state.menu.find((m) => m.id === input.dishId) : void 0;
     const review = {
-      id: `crev-${import_crypto7.default.randomUUID().slice(0, 8)}`,
+      id: `crev-${crypto6.randomUUID().slice(0, 8)}`,
       chefId: chef.id,
       chefName: chef.name,
       dishId: dish?.id || null,
@@ -2736,7 +2701,7 @@ function createMenuAndReviewsService(ctx) {
     if (input.restaurant && input.restaurant.rating > 0) {
       if (!Array.isArray(ctx.state.restaurantFeedbacks)) ctx.state.restaurantFeedbacks = [];
       ctx.state.restaurantFeedbacks.unshift({
-        id: `rfb-${import_crypto7.default.randomUUID().slice(0, 8)}`,
+        id: `rfb-${crypto6.randomUUID().slice(0, 8)}`,
         tableId: table.id,
         tableLabel: table.label,
         rating: Math.max(1, Math.min(5, Math.round(Number(input.restaurant.rating) || 5))),
@@ -2799,9 +2764,9 @@ function createMenuAndReviewsService(ctx) {
 }
 
 // server/store/persistence.ts
-var import_fs = __toESM(require("fs"), 1);
-var import_os = __toESM(require("os"), 1);
-var import_path = __toESM(require("path"), 1);
+import fs from "fs";
+import os from "os";
+import path from "path";
 
 // server/store/seed/staffSeed.ts
 function createDefaultRolePermissions() {
@@ -5767,8 +5732,8 @@ function createInitialState() {
 
 // server/store/persistence.ts
 var IS_VERCEL2 = Boolean(process.env.VERCEL || process.env.VERCEL_ENV || process.env.NOW_REGION);
-var DATA_DIR = IS_VERCEL2 ? import_path.default.resolve(import_os.default.tmpdir(), "howweb-labs-pos") : import_path.default.resolve(process.cwd(), "data");
-var DATA_FILE = import_path.default.resolve(DATA_DIR, "restaurant-state.json");
+var DATA_DIR = IS_VERCEL2 ? path.resolve(os.tmpdir(), "howweb-labs-pos") : path.resolve(process.cwd(), "data");
+var DATA_FILE = path.resolve(DATA_DIR, "restaurant-state.json");
 var REDIS_STATE_KEY = "howweb_labs_prod_state_v1";
 function getCloudRedisConfig() {
   const url = (process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || "").trim();
@@ -5824,12 +5789,12 @@ async function saveStateToCloudRedis(snapshot) {
 }
 function persistStateSync(snapshot) {
   try {
-    if (!import_fs.default.existsSync(DATA_DIR)) {
-      import_fs.default.mkdirSync(DATA_DIR, { recursive: true });
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
     }
     const tmp = `${DATA_FILE}.tmp`;
-    import_fs.default.writeFileSync(tmp, JSON.stringify(snapshot, null, 2), "utf8");
-    import_fs.default.renameSync(tmp, DATA_FILE);
+    fs.writeFileSync(tmp, JSON.stringify(snapshot, null, 2), "utf8");
+    fs.renameSync(tmp, DATA_FILE);
   } catch (err) {
     console.error("Persist state error:", err);
   }
@@ -6365,8 +6330,8 @@ function migrateParsedState(parsed, persistLocal = true) {
 }
 function loadAndMigrateState() {
   try {
-    if (import_fs.default.existsSync(DATA_FILE)) {
-      const raw = import_fs.default.readFileSync(DATA_FILE, "utf8");
+    if (fs.existsSync(DATA_FILE)) {
+      const raw = fs.readFileSync(DATA_FILE, "utf8");
       const parsed = JSON.parse(raw);
       if (parsed && Array.isArray(parsed.tables) && Array.isArray(parsed.menu)) {
         return migrateParsedState(parsed, true);
@@ -7945,7 +7910,7 @@ function registerInventoryRoutes(app2, broadcastState) {
 
 // server/app.ts
 function createRestaurantApp(broadcastState) {
-  const app2 = (0, import_express.default)();
+  const app2 = express();
   app2.set("trust proxy", 1);
   app2.use((req, _res, next) => {
     const anyReq = req;
@@ -7954,7 +7919,7 @@ function createRestaurantApp(broadcastState) {
     }
     next();
   });
-  app2.use(import_express.default.json({ limit: "4mb" }));
+  app2.use(express.json({ limit: "4mb" }));
   app2.get("/api/state", (req, res) => {
     const auth = extractBearerVerified(req);
     if (auth) {
@@ -7977,6 +7942,12 @@ if (!process.env.VERCEL && (process.env.VERCEL_ENV || process.env.NOW_REGION)) {
 }
 var app = createRestaurantApp(() => {
 });
+function sendRawJson(res, statusCode, payload) {
+  if (res.headersSent) return;
+  res.statusCode = statusCode;
+  res.setHeader("Content-Type", "application/json");
+  res.end(JSON.stringify(payload));
+}
 async function handler(req, res) {
   try {
     const parsed = new URL(req.url || "/api", "http://localhost");
@@ -8017,21 +7988,19 @@ async function handler(req, res) {
       app(req, res, (err) => {
         if (err) {
           console.error("Vercel Express handler error:", err);
-          if (!res.headersSent) {
-            res.status(500).json({ error: "Internal server error" });
-          } else {
-            resolve();
-          }
+          sendRawJson(res, 500, { error: "Internal server error" });
+          resolve();
         } else if (!res.headersSent) {
-          res.status(404).json({ error: "API route not found" });
+          sendRawJson(res, 404, { error: "API route not found" });
+          resolve();
         }
       });
     });
   } catch (err) {
     console.error("Vercel API bootstrap error:", err);
-    if (!res.headersSent) {
-      res.status(500).json({ error: "Server initialization error" });
-    }
+    sendRawJson(res, 500, { error: "Server initialization error" });
   }
 }
-if (module.exports && module.exports.default) { var __d = module.exports.default; module.exports = __d; module.exports.default = __d; }
+export {
+  handler as default
+};

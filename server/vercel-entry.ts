@@ -11,6 +11,13 @@ const app = createRestaurantApp(() => {
   // connected clients sync automatically via smart cloud polling.
 });
 
+function sendRawJson(res: Response, statusCode: number, payload: unknown): void {
+  if (res.headersSent) return;
+  res.statusCode = statusCode;
+  res.setHeader('Content-Type', 'application/json');
+  res.end(JSON.stringify(payload));
+}
+
 export default async function handler(req: Request, res: Response): Promise<void> {
   try {
     // Reconstruct original /api/... path from vercel.json rewrite /api/index?__vpath=$1
@@ -60,20 +67,16 @@ export default async function handler(req: Request, res: Response): Promise<void
       app(req, res, (err?: unknown) => {
         if (err) {
           console.error('Vercel Express handler error:', err);
-          if (!res.headersSent) {
-            res.status(500).json({ error: 'Internal server error' });
-          } else {
-            resolve();
-          }
+          sendRawJson(res, 500, { error: 'Internal server error' });
+          resolve();
         } else if (!res.headersSent) {
-          res.status(404).json({ error: 'API route not found' });
+          sendRawJson(res, 404, { error: 'API route not found' });
+          resolve();
         }
       });
     });
   } catch (err) {
     console.error('Vercel API bootstrap error:', err);
-    if (!res.headersSent) {
-      res.status(500).json({ error: 'Server initialization error' });
-    }
+    sendRawJson(res, 500, { error: 'Server initialization error' });
   }
 }
