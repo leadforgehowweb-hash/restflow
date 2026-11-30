@@ -3,26 +3,17 @@ import http from 'http';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import { WebSocket, WebSocketServer } from 'ws';
+import { createRestaurantApp } from './server/app';
 import { store, verifyStaffToken } from './server/store';
-import { extractBearerVerified } from './server/middleware/auth';
-import { registerAuthAndStaffRoutes } from './server/routes/authRoutes';
-import { registerFloorKdsMenuRoutes } from './server/routes/floorKdsRoutes';
-import { registerInventoryRoutes } from './server/routes/inventoryRoutes';
-import { registerFinanceCrmRoutes } from './server/routes/financeRoutes';
-import { registerGuestRoutes } from './server/routes/guestRoutes';
 
 const PORT = Number(process.env.PORT || 3000);
 
 async function startServer() {
-  const app = express();
-  app.set('trust proxy', 1);
-  app.use(express.json({ limit: '4mb' }));
-
-  const server = http.createServer(app);
-  const wss = new WebSocketServer({ server, path: '/ws' });
+  let wss: WebSocketServer;
   const wsStaffMap = new Map<WebSocket, { staffId: string; deviceId: string | null } | null>();
 
   function broadcastState(eventType: string, meta?: Record<string, unknown>) {
+    if (!wss) return;
     wss.clients.forEach((client) => {
       if (client.readyState !== WebSocket.OPEN) return;
       const auth = wsStaffMap.get(client);
@@ -50,6 +41,10 @@ async function startServer() {
       );
     });
   }
+
+  const app = createRestaurantApp(broadcastState);
+  const server = http.createServer(app);
+  wss = new WebSocketServer({ server, path: '/ws' });
 
   wss.on('connection', (ws) => {
     wsStaffMap.set(ws, null);
@@ -94,23 +89,6 @@ async function startServer() {
       wsStaffMap.delete(ws);
     });
   });
-
-  // Scoped state endpoint (Guest-safe when unauthenticated; role-scoped when authenticated)
-  app.get('/api/state', (req, res) => {
-    const auth = extractBearerVerified(req);
-    if (auth) {
-      res.json(store.getScopedStateForStaff(auth.staffId));
-      return;
-    }
-    res.json(store.getGuestSafeState());
-  });
-
-  // Modular feature route groups
-  registerAuthAndStaffRoutes(app, broadcastState);
-  registerFloorKdsMenuRoutes(app, broadcastState);
-  registerInventoryRoutes(app, broadcastState);
-  registerFinanceCrmRoutes(app, broadcastState);
-  registerGuestRoutes(app, broadcastState);
 
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({

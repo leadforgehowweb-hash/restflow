@@ -1,11 +1,71 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { DEFAULT_PAYROLL_RULES, RoleId } from '../../src/types/restaurant';
 import { createInitialState } from './seedData';
 import { InternalRestaurantState } from './types';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const DATA_DIR = process.env.VERCEL
+  ? path.resolve(os.tmpdir(), 'howweb-labs-pos')
+  : path.resolve(process.cwd(), 'data');
 const DATA_FILE = path.resolve(DATA_DIR, 'restaurant-state.json');
+const REDIS_STATE_KEY = 'howweb_labs_prod_state_v1';
+
+export function getCloudRedisConfig(): { url: string; token: string } | null {
+  const url = (process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || '').trim();
+  const token = (process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || '').trim();
+  if (!url || !token) return null;
+  return { url: url.replace(/\/+$/, ''), token };
+}
+
+export function isCloudRedisConfigured(): boolean {
+  return Boolean(getCloudRedisConfig());
+}
+
+export async function loadStateFromCloudRedis(): Promise<InternalRestaurantState | null> {
+  const cfg = getCloudRedisConfig();
+  if (!cfg) return null;
+  try {
+    const res = await fetch(cfg.url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${cfg.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(['GET', REDIS_STATE_KEY]),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { result?: string | null };
+    if (!data || typeof data.result !== 'string' || !data.result) return null;
+    const parsed = JSON.parse(data.result) as InternalRestaurantState;
+    if (parsed && Array.isArray(parsed.tables) && Array.isArray(parsed.menu)) {
+      return migrateParsedState(parsed, false);
+    }
+    return null;
+  } catch (err) {
+    console.error('Upstash Redis load error:', err);
+    return null;
+  }
+}
+
+export async function saveStateToCloudRedis(snapshot: InternalRestaurantState): Promise<boolean> {
+  const cfg = getCloudRedisConfig();
+  if (!cfg) return false;
+  try {
+    const res = await fetch(cfg.url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${cfg.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(['SET', REDIS_STATE_KEY, JSON.stringify(snapshot)]),
+    });
+    return res.ok;
+  } catch (err) {
+    console.error('Upstash Redis save error:', err);
+    return false;
+  }
+}
 
 export function persistStateSync(snapshot: InternalRestaurantState) {
   try {
@@ -20,13 +80,11 @@ export function persistStateSync(snapshot: InternalRestaurantState) {
   }
 }
 
-export function loadAndMigrateState(): InternalRestaurantState {
-  try {
-    if (fs.existsSync(DATA_FILE)) {
-      const raw = fs.readFileSync(DATA_FILE, 'utf8');
-      const parsed = JSON.parse(raw) as InternalRestaurantState;
-      if (parsed && Array.isArray(parsed.tables) && Array.isArray(parsed.menu)) {
-        const seed = createInitialState();
+export function migrateParsedState(
+  parsed: InternalRestaurantState,
+  persistLocal = true
+): InternalRestaurantState {
+  const seed = createInitialState();
         for (const item of parsed.menu) {
           const match = seed.menu.find((s) => s.id === item.id);
           if (match) {
@@ -570,9 +628,20 @@ export function loadAndMigrateState(): InternalRestaurantState {
           if (addedTables) {
             parsed.tables.sort((a, b) => a.number - b.number);
           }
-          persistStateSync(parsed);
+          if (persistLocal) {
+            persistStateSync(parsed);
+          }
         }
         return parsed;
+}
+
+export function loadAndMigrateState(): InternalRestaurantState {
+  try {
+    if (fs.existsSync(DATA_FILE)) {
+      const raw = fs.readFileSync(DATA_FILE, 'utf8');
+      const parsed = JSON.parse(raw) as InternalRestaurantState;
+      if (parsed && Array.isArray(parsed.tables) && Array.isArray(parsed.menu)) {
+        return migrateParsedState(parsed, true);
       }
     }
   } catch (err) {

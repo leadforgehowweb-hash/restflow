@@ -4,7 +4,13 @@ import { createFinanceCrmService } from './store/financeCrmService';
 import { createFloorOrderService } from './store/floorOrderService';
 import { createInventoryService, syncMenuAvailabilityForIngredientHelper } from './store/inventoryService';
 import { createMenuAndReviewsService } from './store/menuAndReviewsService';
-import { loadAndMigrateState, persistStateSync } from './store/persistence';
+import {
+  isCloudRedisConfigured,
+  loadAndMigrateState,
+  loadStateFromCloudRedis,
+  persistStateSync,
+  saveStateToCloudRedis,
+} from './store/persistence';
 import { InternalRestaurantState, InternalStaffMember, StoreContext } from './store/types';
 
 export {
@@ -20,6 +26,7 @@ export {
 class RestaurantStore {
   private state: InternalRestaurantState;
   private saveTimer: NodeJS.Timeout | null = null;
+  private dirty = false;
   private ctx: StoreContext;
 
   private authStaff: ReturnType<typeof createAuthStaffService>;
@@ -48,9 +55,47 @@ class RestaurantStore {
     this.financeCrm = createFinanceCrmService(this.ctx);
   }
 
+  public getStorageMode(): 'upstash_redis' | 'vercel_tmp' | 'local_file' {
+    if (isCloudRedisConfigured()) return 'upstash_redis';
+    if (process.env.VERCEL) return 'vercel_tmp';
+    return 'local_file';
+  }
+
+  public async syncFromCloud(): Promise<void> {
+    if (!isCloudRedisConfigured()) return;
+    const cloudState = await loadStateFromCloudRedis();
+    if (cloudState) {
+      for (const key of Object.keys(this.state) as (keyof InternalRestaurantState)[]) {
+        delete this.state[key];
+      }
+      Object.assign(this.state, cloudState);
+    } else {
+      await saveStateToCloudRedis(this.state);
+    }
+  }
+
+  public async flushToCloud(): Promise<void> {
+    if (!this.dirty) return;
+    this.dirty = false;
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    persistStateSync(this.state);
+    if (isCloudRedisConfigured()) {
+      await saveStateToCloudRedis(this.state);
+    }
+  }
+
   private schedulePersist() {
+    this.dirty = true;
+    if (process.env.VERCEL) {
+      persistStateSync(this.state);
+      return;
+    }
     if (this.saveTimer) clearTimeout(this.saveTimer);
     this.saveTimer = setTimeout(() => {
+      this.dirty = false;
       persistStateSync(this.state);
     }, 150);
   }

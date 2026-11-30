@@ -43,12 +43,14 @@ export function useRestaurantSocket() {
     device: null,
     staffHasPin: false,
   });
+  const [cloudPollLive, setCloudPollLive] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   // Bearer session token stays strictly in React memory (never persisted to localStorage)
   const tokenRef = useRef<string | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimer = useRef<number | null>(null);
+  const wsFailedCountRef = useRef(0);
   const prevInvSnapshotRef = useRef<Map<string, number> | null>(null);
 
   const pushToast = useCallback((tone: ToastMessage['tone'], text: string) => {
@@ -188,6 +190,53 @@ export function useRestaurantSocket() {
     }
   }, [applyAuthenticatedSession]);
 
+  const applyServerStateSnapshot = useCallback(
+    (data: PublicRestaurantState) => {
+      inspectLowStockTransitions(data);
+      setState(data);
+      saveGuestOfflineCache(data);
+      setIsOfflineFallback(false);
+      setError(null);
+      if (typeof data?.settings?.adminPasscodeConfigured === 'boolean') {
+        setAuthStatus((prev) => ({
+          ...prev,
+          adminPasscodeConfigured: Boolean(data.settings.adminPasscodeConfigured),
+        }));
+      }
+      setActiveStaff((prev) => {
+        if (!prev) return prev;
+        const updated = data.staff.find((s: StaffMember) => s.id === prev.id);
+        return updated || prev;
+      });
+    },
+    [inspectLowStockTransitions]
+  );
+
+  const pollStateLightweight = useCallback(async (): Promise<boolean> => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return false;
+    try {
+      const headers: Record<string, string> = {};
+      if (tokenRef.current) {
+        headers.Authorization = `Bearer ${tokenRef.current}`;
+      }
+      const res = await fetch('/api/state', {
+        cache: 'no-store',
+        credentials: 'same-origin',
+        headers,
+      });
+      if (!res.ok) return false;
+      const data: PublicRestaurantState = await res.json();
+      applyServerStateSnapshot(data);
+      setCloudPollLive(true);
+      if (!tokenRef.current) {
+        void fetchAuthStatusAndAutoUnlock();
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }, [applyServerStateSnapshot, fetchAuthStatusAndAutoUnlock]);
+
   const syncFromServer = useCallback(
     async (isInitial = false): Promise<boolean> => {
       try {
@@ -202,10 +251,7 @@ export function useRestaurantSocket() {
         });
         if (!res.ok) throw new Error('Failed to load restaurant state.');
         const data: PublicRestaurantState = await res.json();
-        setState(data);
-        saveGuestOfflineCache(data);
-        setIsOfflineFallback(false);
-        setError(null);
+        applyServerStateSnapshot(data);
         setLoading(false);
 
         await fetchAuthStatusAndAutoUnlock();
@@ -214,6 +260,7 @@ export function useRestaurantSocket() {
         const cached = loadGuestOfflineCache();
         setState((prev) => prev || cached || OFFLINE_FALLBACK_STATE);
         setIsOfflineFallback(true);
+        setCloudPollLive(false);
         if (isInitial) {
           setError(null);
         }
@@ -221,7 +268,7 @@ export function useRestaurantSocket() {
         return false;
       }
     },
-    [fetchAuthStatusAndAutoUnlock]
+    [applyServerStateSnapshot, fetchAuthStatusAndAutoUnlock]
   );
 
   const claimAdminPasscode = useCallback(
@@ -442,12 +489,17 @@ export function useRestaurantSocket() {
     };
   }, [syncFromServer]);
 
-  // WebSocket live connection
+  // WebSocket live connection with automatic backoff when running on Vercel Serverless
   useEffect(() => {
     let closedByCleanup = false;
+    let openedOnce = false;
 
     function connect() {
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setConnected(false);
+        return;
+      }
+      if (wsFailedCountRef.current >= 2 && !openedOnce) {
         setConnected(false);
         return;
       }
@@ -457,6 +509,8 @@ export function useRestaurantSocket() {
       wsRef.current = ws;
 
       ws.onopen = () => {
+        openedOnce = true;
+        wsFailedCountRef.current = 0;
         setConnected(true);
         setIsOfflineFallback(false);
         if (tokenRef.current) {
@@ -479,25 +533,10 @@ export function useRestaurantSocket() {
             pushToast('error', 'Device authorization was revoked by the Owner.');
           }
           if (msg.type === 'devices:updated' && !tokenRef.current) {
-            // Auto-check if this phone's pending request was just approved by Owner!
             fetchAuthStatusAndAutoUnlock();
           }
           if (msg.state) {
-            inspectLowStockTransitions(msg.state);
-            setState(msg.state);
-            saveGuestOfflineCache(msg.state);
-            setIsOfflineFallback(false);
-            if (typeof msg.state?.settings?.adminPasscodeConfigured === 'boolean') {
-              setAuthStatus((prev) => ({
-                ...prev,
-                adminPasscodeConfigured: Boolean(msg.state.settings.adminPasscodeConfigured),
-              }));
-            }
-            setActiveStaff((prev) => {
-              if (!prev) return prev;
-              const updated = msg.state.staff.find((s: StaffMember) => s.id === prev.id);
-              return updated || prev;
-            });
+            applyServerStateSnapshot(msg.state);
           }
         } catch {
           // ignore malformed messages
@@ -506,8 +545,11 @@ export function useRestaurantSocket() {
 
       ws.onclose = () => {
         setConnected(false);
-        if (!closedByCleanup) {
-          reconnectTimer.current = window.setTimeout(connect, 2000);
+        if (!openedOnce) {
+          wsFailedCountRef.current += 1;
+        }
+        if (!closedByCleanup && (openedOnce || wsFailedCountRef.current < 2)) {
+          reconnectTimer.current = window.setTimeout(connect, 2500);
         }
       };
 
@@ -522,7 +564,33 @@ export function useRestaurantSocket() {
       if (reconnectTimer.current) window.clearTimeout(reconnectTimer.current);
       wsRef.current?.close();
     };
-  }, [fetchAuthStatusAndAutoUnlock, inspectLowStockTransitions, pushToast]);
+  }, [applyServerStateSnapshot, fetchAuthStatusAndAutoUnlock, pushToast]);
+
+  // Smart Cloud HTTP Polling whenever WebSocket is unavailable (e.g., Vercel Serverless)
+  useEffect(() => {
+    if (connected || !browserOnline) {
+      if (connected) setCloudPollLive(false);
+      return;
+    }
+
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void pollStateLightweight();
+      }
+    }, 1800);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void pollStateLightweight();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [browserOnline, connected, pollStateLightweight]);
 
   const retryConnection = useCallback(async (): Promise<boolean> => {
     setBrowserOnline(typeof navigator !== 'undefined' ? navigator.onLine : true);
@@ -605,9 +673,11 @@ export function useRestaurantSocket() {
     activeStaff && activeStaff.id === 'st-owner' && activeStaff.role === 'owner'
   );
 
+  const isLiveConnected = connected || (cloudPollLive && browserOnline && !isOfflineFallback);
+
   return {
     state,
-    connected,
+    connected: isLiveConnected,
     browserOnline,
     isOfflineFallback,
     loading,
