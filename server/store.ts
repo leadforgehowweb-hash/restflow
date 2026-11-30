@@ -57,7 +57,7 @@ class RestaurantStore {
 
   public getStorageMode(): 'upstash_redis' | 'vercel_tmp' | 'local_file' {
     if (isCloudRedisConfigured()) return 'upstash_redis';
-    if (process.env.VERCEL) return 'vercel_tmp';
+    if (process.env.VERCEL || process.env.VERCEL_ENV || process.env.NOW_REGION) return 'vercel_tmp';
     return 'local_file';
   }
 
@@ -89,7 +89,7 @@ class RestaurantStore {
 
   private schedulePersist() {
     this.dirty = true;
-    if (process.env.VERCEL) {
+    if (process.env.VERCEL || process.env.VERCEL_ENV || process.env.NOW_REGION) {
       persistStateSync(this.state);
       return;
     }

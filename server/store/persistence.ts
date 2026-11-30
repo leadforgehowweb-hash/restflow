@@ -5,7 +5,9 @@ import { DEFAULT_PAYROLL_RULES, RoleId } from '../../src/types/restaurant';
 import { createInitialState } from './seedData';
 import { InternalRestaurantState } from './types';
 
-const DATA_DIR = process.env.VERCEL
+const IS_VERCEL = Boolean(process.env.VERCEL || process.env.VERCEL_ENV || process.env.NOW_REGION);
+
+const DATA_DIR = IS_VERCEL
   ? path.resolve(os.tmpdir(), 'howweb-labs-pos')
   : path.resolve(process.cwd(), 'data');
 const DATA_FILE = path.resolve(DATA_DIR, 'restaurant-state.json');

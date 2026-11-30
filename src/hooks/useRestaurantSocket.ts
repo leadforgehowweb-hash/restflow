@@ -271,6 +271,28 @@ export function useRestaurantSocket() {
     [applyServerStateSnapshot, fetchAuthStatusAndAutoUnlock]
   );
 
+  const parseJsonSafe = async <T = Record<string, unknown>>(
+    res: Response
+  ): Promise<{ ok: boolean; data: T | null; errorText?: string }> => {
+    const raw = await res.text();
+    let parsed: T | null = null;
+    try {
+      parsed = raw ? (JSON.parse(raw) as T) : null;
+    } catch {
+      parsed = null;
+    }
+    if (!res.ok) {
+      const msg =
+        (parsed as { error?: string } | null)?.error ||
+        `Server HTTP ${res.status}${raw ? `: ${raw.replace(/<[^>]+>/g, ' ').trim().slice(0, 120)}` : ''}`;
+      return { ok: false, data: parsed, errorText: msg };
+    }
+    if (!parsed) {
+      return { ok: false, data: null, errorText: `Invalid server response (HTTP ${res.status})` };
+    }
+    return { ok: true, data: parsed };
+  };
+
   const claimAdminPasscode = useCallback(
     async (passcode: string): Promise<{ ok: boolean; error?: string }> => {
       try {
@@ -279,17 +301,18 @@ export function useRestaurantSocket() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ passcode }),
         });
-        const data = await res.json();
-        if (!res.ok) {
-          pushToast('error', data.error || 'Failed to claim Owner Master Passcode.');
-          return { ok: false, error: data.error };
+        const parsed = await parseJsonSafe<{ token: string; staff: StaffMember; state: PublicRestaurantState }>(res);
+        if (!parsed.ok || !parsed.data) {
+          const err = parsed.errorText || 'Failed to claim Owner Master Passcode.';
+          pushToast('error', err);
+          return { ok: false, error: err };
         }
-        applyAuthenticatedSession(data.token, data.staff, data.state, null);
+        applyAuthenticatedSession(parsed.data.token, parsed.data.staff, parsed.data.state, null);
         setAuthStatus((prev) => ({ ...prev, adminPasscodeConfigured: true }));
         pushToast('success', 'Owner Master Passcode set! Only you control staff & device access.');
         return { ok: true };
-      } catch {
-        return { ok: false, error: 'Network error' };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'Network error' };
       }
     },
     [applyAuthenticatedSession, pushToast]
@@ -303,16 +326,17 @@ export function useRestaurantSocket() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ passcode }),
         });
-        const data = await res.json();
-        if (!res.ok) {
-          pushToast('error', data.error || 'Incorrect Owner Master Passcode.');
-          return { ok: false, error: data.error };
+        const parsed = await parseJsonSafe<{ token: string; staff: StaffMember; state: PublicRestaurantState }>(res);
+        if (!parsed.ok || !parsed.data) {
+          const err = parsed.errorText || 'Incorrect Owner Master Passcode.';
+          pushToast('error', err);
+          return { ok: false, error: err };
         }
-        applyAuthenticatedSession(data.token, data.staff, data.state, null);
-        pushToast('success', `Welcome back, ${data.staff.name} (Primary Owner)`);
+        applyAuthenticatedSession(parsed.data.token, parsed.data.staff, parsed.data.state, null);
+        pushToast('success', `Welcome back, ${parsed.data.staff.name} (Primary Owner)`);
         return { ok: true };
-      } catch {
-        return { ok: false, error: 'Network error' };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'Network error' };
       }
     },
     [applyAuthenticatedSession, pushToast]
@@ -330,16 +354,17 @@ export function useRestaurantSocket() {
           },
           body: JSON.stringify({ pin }),
         });
-        const data = await res.json();
-        if (!res.ok) {
-          pushToast('error', data.error || 'Unable to unlock device.');
-          return { ok: false, error: data.error };
+        const parsed = await parseJsonSafe<{ token: string; staff: StaffMember; state: PublicRestaurantState; device: AuthorizedDevice }>(res);
+        if (!parsed.ok || !parsed.data) {
+          const err = parsed.errorText || 'Unable to unlock device.';
+          pushToast('error', err);
+          return { ok: false, error: err };
         }
-        applyAuthenticatedSession(data.token, data.staff, data.state, data.device);
-        pushToast('success', `Unlocked: ${data.staff.name} (${data.staff.role})`);
+        applyAuthenticatedSession(parsed.data.token, parsed.data.staff, parsed.data.state, parsed.data.device);
+        pushToast('success', `Unlocked: ${parsed.data.staff.name} (${parsed.data.staff.role})`);
         return { ok: true };
-      } catch {
-        return { ok: false, error: 'Network error' };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'Network error' };
       }
     },
     [applyAuthenticatedSession, pushToast]
@@ -357,21 +382,22 @@ export function useRestaurantSocket() {
           },
           body: JSON.stringify({ code, deviceName }),
         });
-        const data = await res.json();
-        if (!res.ok) {
-          pushToast('error', data.error || 'Invalid pairing code.');
-          return { ok: false, error: data.error };
+        const parsed = await parseJsonSafe<{ token: string; staff: StaffMember; state: PublicRestaurantState; device: AuthorizedDevice }>(res);
+        if (!parsed.ok || !parsed.data) {
+          const err = parsed.errorText || 'Invalid pairing code.';
+          pushToast('error', err);
+          return { ok: false, error: err };
         }
-        applyAuthenticatedSession(data.token, data.staff, data.state, data.device);
+        applyAuthenticatedSession(parsed.data.token, parsed.data.staff, parsed.data.state, parsed.data.device);
         setAuthStatus((prev) => ({
           ...prev,
           deviceStatus: 'approved',
-          device: data.device,
+          device: parsed.data!.device,
         }));
-        pushToast('success', `Mobile paired with ${data.staff.name} (${data.staff.role})!`);
+        pushToast('success', `Mobile paired with ${parsed.data.staff.name} (${parsed.data.staff.role})!`);
         return { ok: true };
-      } catch {
-        return { ok: false, error: 'Network error' };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'Network error' };
       }
     },
     [applyAuthenticatedSession, pushToast]
@@ -392,20 +418,21 @@ export function useRestaurantSocket() {
           },
           body: JSON.stringify({ staffIdentifier, deviceName }),
         });
-        const data = await res.json();
-        if (!res.ok) {
-          pushToast('error', data.error || 'Request failed.');
-          return { ok: false, error: data.error };
+        const parsed = await parseJsonSafe<{ device: AuthorizedDevice }>(res);
+        if (!parsed.ok || !parsed.data) {
+          const err = parsed.errorText || 'Request failed.';
+          pushToast('error', err);
+          return { ok: false, error: err };
         }
         setAuthStatus((prev) => ({
           ...prev,
           deviceStatus: 'pending',
-          device: data.device,
+          device: parsed.data!.device,
         }));
         pushToast('info', 'Approval request sent to Owner!');
         return { ok: true };
-      } catch {
-        return { ok: false, error: 'Network error' };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'Network error' };
       }
     },
     [pushToast]
@@ -427,13 +454,14 @@ export function useRestaurantSocket() {
           headers,
           body: JSON.stringify({ staffId, pin }),
         });
-        const data = await res.json();
-        if (!res.ok) {
-          pushToast('error', data.error || 'Authentication failed.');
-          return { ok: false, error: data.error };
+        const parsed = await parseJsonSafe<{ token: string; staff: StaffMember; state: PublicRestaurantState }>(res);
+        if (!parsed.ok || !parsed.data) {
+          const err = parsed.errorText || 'Authentication failed.';
+          pushToast('error', err);
+          return { ok: false, error: err };
         }
-        applyAuthenticatedSession(data.token, data.staff, data.state, null);
-        pushToast('info', `Switched to ${data.staff.name} (${data.staff.role})`);
+        applyAuthenticatedSession(parsed.data.token, parsed.data.staff, parsed.data.state, null);
+        pushToast('info', `Switched to ${parsed.data.staff.name} (${parsed.data.staff.role})`);
         return { ok: true };
       } catch {
         pushToast('error', 'Network error while switching staff profile.');

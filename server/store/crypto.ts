@@ -1,5 +1,7 @@
 import crypto from 'crypto';
 
+const IS_VERCEL = Boolean(process.env.VERCEL || process.env.VERCEL_ENV || process.env.NOW_REGION);
+
 const DEFAULT_SERVER_SECRET = sha256Hex(
   `howweb-labs-secret:${process.env.VERCEL_PROJECT_ID || process.env.VERCEL_PROJECT_PRODUCTION_URL || 'howweb-labs-restaurant-os-default-secret'}`
 );
@@ -7,7 +9,7 @@ const DEFAULT_SERVER_SECRET = sha256Hex(
 const SESSION_SECRET =
   process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16
     ? process.env.SESSION_SECRET
-    : process.env.VERCEL
+    : IS_VERCEL
     ? DEFAULT_SERVER_SECRET
     : crypto.randomBytes(32).toString('hex');
 

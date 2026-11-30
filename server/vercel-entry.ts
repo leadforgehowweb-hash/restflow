@@ -1,8 +1,8 @@
 import type { Request, Response } from 'express';
-import { createRestaurantApp } from '../server/app';
-import { store } from '../server/store';
+import { createRestaurantApp } from './app';
+import { store } from './store';
 
-if (!process.env.VERCEL && process.env.VERCEL_ENV) {
+if (!process.env.VERCEL && (process.env.VERCEL_ENV || process.env.NOW_REGION)) {
   process.env.VERCEL = '1';
 }
 
