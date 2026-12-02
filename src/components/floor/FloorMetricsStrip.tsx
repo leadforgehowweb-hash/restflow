@@ -33,12 +33,12 @@ export const FloorMetricsStrip: React.FC<FloorMetricsStripProps> = ({
           {Math.round((occupiedCount / Math.max(1, totalTables)) * 100)}% seated
         </div>
       </div>
-      <div className="bg-white border border-gray-200 rounded-xl p-4">
-        <div className="text-xs text-gray-500">Incoming Self-Orders</div>
-        <div className="text-2xl font-bold font-mono tabular-nums text-[#8B1E3F] mt-1">
+      <div className={`rounded-xl p-4 border ${pendingOrdersCount > 0 ? 'bg-blue-50 border-blue-400' : 'bg-white border-gray-200'}`}>
+        <div className="text-xs text-gray-600 font-medium">Incoming Mobile Orders</div>
+        <div className="text-2xl font-bold font-mono tabular-nums text-blue-600 mt-1">
           {pendingOrdersCount}
         </div>
-        <div className="text-xs text-gray-500 mt-1">Awaiting 1-tap approval</div>
+        <div className="text-xs text-blue-700 mt-1">Awaiting 1-tap approval</div>
       </div>
       <div className="bg-white border border-gray-200 rounded-xl p-4">
         <div className="text-xs text-gray-500">Waiter Calls Active</div>

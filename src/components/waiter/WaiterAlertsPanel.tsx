@@ -1,8 +1,9 @@
-import React from 'react';
-import { AlertTriangle, BellRing, Check, CheckCircle2, Clock, X } from 'lucide-react';
+import React, { useState } from 'react';
+import { AlertTriangle, BellRing, Check, CheckCircle2, Clock, MessageSquare, Smartphone, X } from 'lucide-react';
 import { ApiCallFn } from '../../types/api';
-import { Order, Permission, StaffMember, TableState } from '../../types/restaurant';
+import { GuestMessage, Order, Permission, StaffMember, TableState } from '../../types/restaurant';
 import { URDU_WAITER_REASONS, URDU_ZONES } from '../../utils/urduGuestCopy';
+import { GuestMessageComposer } from '../floor/GuestMessageComposer';
 
 interface WaiterAlertsPanelProps {
   selectedWaiter: StaffMember | undefined;
@@ -12,6 +13,7 @@ interface WaiterAlertsPanelProps {
   allBroadcastAlerts: TableState[];
   awaitingGuestConfirm: TableState[];
   myPendingOrders: Order[];
+  guestMessages?: GuestMessage[];
   lastAcceptedDispatch: {
     tableId: string;
     tableLabel: string;
@@ -40,11 +42,14 @@ export const WaiterAlertsPanel: React.FC<WaiterAlertsPanelProps> = ({
   allBroadcastAlerts,
   awaitingGuestConfirm,
   myPendingOrders,
+  guestMessages = [],
   lastAcceptedDispatch,
   setLastAcceptedDispatch,
   formatTimer,
   apiCall,
 }) => {
+  const [openMsgOrderId, setOpenMsgOrderId] = useState<string | null>(null);
+
   return (
     <div className="space-y-5">
       {lastAcceptedDispatch && (
@@ -233,61 +238,102 @@ export const WaiterAlertsPanel: React.FC<WaiterAlertsPanelProps> = ({
         )}
       </div>
 
-      {/* Pending Orders on Waiter's Tables */}
+      {/* Pending Orders on Waiter's Tables (Royal Blue Mobile Orders) */}
       {myPendingOrders.length > 0 && (
         <div className="bg-white border border-gray-200 rounded-xl p-5 space-y-3">
-          <h3 className="text-sm font-bold text-gray-900">
-            New Guest Orders Ready to Approve ({myPendingOrders.length})
-          </h3>
-          <div className="space-y-2.5">
-            {myPendingOrders.map((order) => (
-              <div
-                key={order.id}
-                className="p-3.5 rounded-xl border border-amber-200 bg-amber-50/60 space-y-2 text-xs"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-gray-900">
-                    {order.tableLabel} · {order.orderNumber}
-                  </span>
-                  <span className="font-mono font-bold text-gray-900">
-                    {currency}
-                    {order.total}
-                  </span>
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-gray-900 flex items-center gap-2">
+              <Smartphone className="w-4 h-4 text-blue-600" />
+              <span>Mobile Guest Orders ({myPendingOrders.length})</span>
+            </h3>
+            <span className="px-2 py-0.5 rounded bg-blue-600 text-white text-[11px] font-bold">
+              Tap to Accept
+            </span>
+          </div>
+          <div className="space-y-3">
+            {myPendingOrders.map((order) => {
+              const msgOpen = openMsgOrderId === order.id;
+              return (
+                <div
+                  key={order.id}
+                  className="rounded-xl border-2 border-blue-500 bg-blue-50/80 overflow-hidden text-xs"
+                >
+                  <div className="px-3.5 py-2 bg-blue-600 text-white flex items-center justify-between gap-2 font-bold">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Smartphone className="w-3.5 h-3.5" />
+                      <span>Mobile Order · {order.tableLabel}</span>
+                    </span>
+                    <span className="font-mono">{order.orderNumber}</span>
+                  </div>
+                  <div className="p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-gray-800 font-medium">
+                        {order.items.map((i) => `${i.qty}× ${i.name}`).join(', ')}
+                      </span>
+                      <span className="font-mono font-extrabold text-blue-900 shrink-0 ml-2">
+                        {currency}
+                        {order.total}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={!hasPermission('orders:accept')}
+                        onClick={() =>
+                          apiCall(
+                            `/api/orders/${order.id}/accept`,
+                            'POST',
+                            {},
+                            `Order ${order.orderNumber} sent to Kitchen.`
+                          )
+                        }
+                        className="flex-1 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-40"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Accept &amp; Kitchen</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOpenMsgOrderId((cur) => (cur === order.id ? null : order.id))
+                        }
+                        className={`px-3 py-2 rounded-lg border font-bold inline-flex items-center gap-1 ${
+                          msgOpen
+                            ? 'bg-blue-700 border-blue-700 text-white'
+                            : 'bg-white border-blue-300 text-blue-700 hover:bg-blue-100'
+                        }`}
+                      >
+                        <MessageSquare className="w-3.5 h-3.5" />
+                        <span>Msg</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!hasPermission('orders:accept')}
+                        onClick={() =>
+                          apiCall(`/api/orders/${order.id}/reject`, 'POST', {}, 'Order declined.')
+                        }
+                        className="p-2 rounded-lg border border-gray-200 bg-white text-gray-600 hover:text-red-700"
+                        aria-label="Decline order"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    {msgOpen && (
+                      <GuestMessageComposer
+                        tableId={order.tableId}
+                        tableLabel={order.tableLabel}
+                        sessionId={order.sessionId}
+                        orderId={order.id}
+                        orderNumber={order.orderNumber}
+                        guestMessages={guestMessages}
+                        apiCall={apiCall}
+                        compact
+                      />
+                    )}
+                  </div>
                 </div>
-                <div className="text-gray-600">
-                  {order.items.map((i) => `${i.qty}× ${i.name}`).join(', ')}
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={!hasPermission('orders:accept')}
-                    onClick={() =>
-                      apiCall(
-                        `/api/orders/${order.id}/accept`,
-                        'POST',
-                        {},
-                        `Order ${order.orderNumber} sent to Kitchen.`
-                      )
-                    }
-                    className="flex-1 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-40"
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                    <span>Accept &amp; Send to Kitchen</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!hasPermission('orders:accept')}
-                    onClick={() =>
-                      apiCall(`/api/orders/${order.id}/reject`, 'POST', {}, 'Order declined.')
-                    }
-                    className="p-2 rounded-lg border border-gray-200 bg-white text-gray-600 hover:text-red-700"
-                    aria-label="Decline order"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}

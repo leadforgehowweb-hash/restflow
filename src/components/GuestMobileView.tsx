@@ -1,15 +1,18 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Battery,
+  Bell,
   BellRing,
   CakeSlice,
   Check,
+  CheckCheck,
   Coffee,
   CreditCard,
   Flame,
   Gamepad2,
   Home,
   KeyRound,
+  MessageSquare,
   RefreshCw,
   Send,
   ShoppingBag,
@@ -26,17 +29,20 @@ import { ApiCallFn } from '../types/api';
 import {
   MenuCategory,
   MenuItem,
+  OrderStatus,
   PaymentMethod,
   PaymentRecord,
   PortionSize,
   PromoDeal,
   PublicRestaurantState,
 } from '../types/restaurant';
+import { playAlertChime, sendBrowserNotification } from '../utils/soundAlerts';
 import {
   GuestLangMode,
   URDU_DISHES,
   bi,
 } from '../utils/urduGuestCopy';
+import type { ToastTone } from './layout/ToastStack';
 import { GuestHomeTab } from './guest/GuestHomeTab';
 import { GuestMenuTab } from './guest/GuestMenuTab';
 import { GuestPayTab } from './guest/GuestPayTab';
@@ -61,6 +67,8 @@ interface GuestMobileViewProps {
   connected?: boolean;
   isOfflineFallback?: boolean;
   onRetryConnection?: () => Promise<boolean>;
+  pushToast?: (tone: ToastTone, text: string) => void;
+  soundEnabled?: boolean;
 }
 
 export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
@@ -72,6 +80,8 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
   browserOnline = true,
   isOfflineFallback = false,
   onRetryConnection,
+  pushToast,
+  soundEnabled = true,
 }) => {
   const [lang, setLang] = useState<GuestLangMode>('bilingual');
   const [activeTab, setActiveTab] = useState<GuestTab>('home');
@@ -145,8 +155,12 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
   const [reviewRating, setReviewRating] = useState(5);
   const [reviewComment, setReviewComment] = useState('');
   const [reviewSubmitted, setReviewSubmitted] = useState(false);
+  const [messagesOpen, setMessagesOpen] = useState(false);
 
   const effectiveOnline = browserOnline && !isOfflineFallback && !simulatedOffline;
+  const seenGuestSessionKeyRef = useRef<string | null>(null);
+  const seenGuestMsgIdsRef = useRef<Set<string>>(new Set());
+  const prevOrderStatusMapRef = useRef<Map<string, OrderStatus>>(new Map());
 
   useEffect(() => {
     try {
@@ -212,6 +226,87 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
       ),
     [state.orders, table.id, table.currentSessionId]
   );
+
+  const sessionOrdersAll = useMemo(
+    () =>
+      state.orders.filter(
+        (o) => o.tableId === table.id && o.sessionId === table.currentSessionId
+      ),
+    [state.orders, table.id, table.currentSessionId]
+  );
+
+  const tableMessages = useMemo(
+    () =>
+      (state.guestMessages || []).filter(
+        (m) => m.tableId === table.id && m.sessionId === table.currentSessionId
+      ),
+    [state.guestMessages, table.id, table.currentSessionId]
+  );
+
+  const unreadTableMessages = useMemo(
+    () => tableMessages.filter((m) => !m.readByGuest),
+    [tableMessages]
+  );
+
+  // Live sound + toast notification for incoming personal messages & order updates on guest's table
+  useEffect(() => {
+    const sessionKey = `${table.id}:${table.currentSessionId}`;
+    if (seenGuestSessionKeyRef.current !== sessionKey) {
+      seenGuestSessionKeyRef.current = sessionKey;
+      seenGuestMsgIdsRef.current = new Set(tableMessages.map((m) => m.id));
+      prevOrderStatusMapRef.current = new Map(sessionOrdersAll.map((o) => [o.id, o.status]));
+      return;
+    }
+
+    for (const m of tableMessages) {
+      if (!seenGuestMsgIdsRef.current.has(m.id)) {
+        seenGuestMsgIdsRef.current.add(m.id);
+        playAlertChime('message', soundEnabled);
+        pushToast?.('mobile', `💬 Message from ${m.senderName}: ${m.message}`);
+        sendBrowserNotification(
+          `${state.settings.restaurantName} · ${table.label}`,
+          `${m.senderName}: ${m.message}`,
+          `gmsg-${m.id}`
+        );
+      }
+    }
+
+    const nextMap = new Map<string, OrderStatus>();
+    for (const ord of sessionOrdersAll) {
+      nextMap.set(ord.id, ord.status);
+      const prevStatus = prevOrderStatusMapRef.current.get(ord.id);
+      if (prevStatus && prevStatus !== ord.status) {
+        if (ord.status === 'in_kitchen') {
+          playAlertChime('message', soundEnabled);
+          pushToast?.('info', `👨‍🍳 Order ${ord.orderNumber} accepted — cooking now!`);
+        } else if (ord.status === 'ready') {
+          playAlertChime('ready', soundEnabled);
+          pushToast?.('success', `🍽️ Order ${ord.orderNumber} is READY! Serving shortly.`);
+          sendBrowserNotification(
+            `${table.label} · Order ${ord.orderNumber} Ready`,
+            'Your food is ready and being served!',
+            `gready-${ord.id}`
+          );
+        } else if (ord.status === 'served') {
+          playAlertChime('message', soundEnabled);
+          pushToast?.('success', `✅ Order ${ord.orderNumber} served. Enjoy your meal!`);
+        } else if (ord.status === 'rejected') {
+          playAlertChime('urgent', soundEnabled);
+          pushToast?.('error', `Order ${ord.orderNumber} was declined — staff is assisting.`);
+        }
+      }
+    }
+    prevOrderStatusMapRef.current = nextMap;
+  }, [
+    table.id,
+    table.currentSessionId,
+    table.label,
+    tableMessages,
+    sessionOrdersAll,
+    soundEnabled,
+    pushToast,
+    state.settings.restaurantName,
+  ]);
 
   const activeDeals = useMemo(
     () => (state.deals || []).filter((d) => d.active),
@@ -735,6 +830,25 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setMessagesOpen((v) => !v)}
+            className={`relative p-1.5 rounded-lg border text-xs transition-colors ${
+              unreadTableMessages.length > 0
+                ? 'bg-blue-600 border-blue-600 text-white'
+                : 'bg-gray-100 border-gray-200 text-gray-700 hover:bg-gray-200'
+            }`}
+            title="Messages & Order Alerts"
+            aria-label="Open messages and alerts"
+          >
+            <Bell className="w-3.5 h-3.5" />
+            {unreadTableMessages.length > 0 && (
+              <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-red-600 text-white text-[9px] font-mono font-extrabold flex items-center justify-center">
+                {unreadTableMessages.length}
+              </span>
+            )}
+          </button>
+
           <div className="inline-flex bg-gray-100 p-0.5 rounded-lg text-[10px] font-bold">
             <button
               onClick={() => setLang('bilingual')}
@@ -772,7 +886,7 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
               setLatestPayment(null);
               onChangeTable(e.target.value);
             }}
-            className="text-[11px] font-bold bg-gray-100 border border-gray-200 rounded-lg px-1.5 py-1 text-gray-900 max-w-[92px]"
+            className="text-[11px] font-bold bg-gray-100 border border-gray-200 rounded-lg px-1.5 py-1 text-gray-900 max-w-[82px]"
           >
             {Array.from(new Set(state.tables.map((t) => t.zone))).map((zone) => (
               <optgroup key={zone} label={zone}>
@@ -791,6 +905,97 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
 
       {/* Scrollable Smartphone Body */}
       <div className="flex-1 overflow-y-auto p-3.5 space-y-4">
+        {/* Live Personal Messages Banner from Restaurant Staff */}
+        {unreadTableMessages.length > 0 && (
+          <div className="bg-blue-50 border-2 border-blue-500 rounded-2xl p-3.5 space-y-2.5 shadow-xs">
+            <div className="flex items-center justify-between gap-2">
+              <div className="inline-flex items-center gap-1.5 text-xs font-extrabold text-blue-900">
+                <MessageSquare className="w-4 h-4 text-blue-600 shrink-0" />
+                <span>
+                  {bi(
+                    lang,
+                    'Message from Restaurant Staff',
+                    'ریسٹورنٹ اسٹاف کا ذاتی پیغام'
+                  )}
+                </span>
+              </div>
+              <span className="px-1.5 py-0.5 rounded bg-blue-600 text-white text-[10px] font-extrabold">
+                {unreadTableMessages.length} NEW
+              </span>
+            </div>
+
+            <div className="space-y-2">
+              {unreadTableMessages.map((msg) => (
+                <div
+                  key={msg.id}
+                  className="bg-white border border-blue-200 rounded-xl p-2.5 space-y-1"
+                >
+                  <div className="text-xs font-bold text-gray-900 leading-snug">
+                    {msg.message}
+                  </div>
+                  <div className="flex items-center justify-between text-[10px] text-blue-700">
+                    <span>
+                      From {msg.senderName} ({msg.senderRole})
+                      {msg.orderNumber ? ` · Order ${msg.orderNumber}` : ''}
+                    </span>
+                    <span className="font-mono">
+                      {new Date(msg.createdAt).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() =>
+                apiCall(
+                  '/api/guest/messages/read',
+                  'POST',
+                  { tableId: table.id },
+                  'Message acknowledged.'
+                )
+              }
+              className="w-full min-h-[40px] py-2 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
+            >
+              <CheckCheck className="w-4 h-4" />
+              <span>{bi(lang, 'OK, Got It', 'ٹھیک ہے، پڑھ لیا')}</span>
+            </button>
+          </div>
+        )}
+
+        {/* Live Order Tracker Pill Strip (Mobile Order Status) */}
+        {activeOrders.length > 0 && (
+          <div className="bg-white border border-blue-200 rounded-2xl p-3 space-y-1.5">
+            <div className="flex items-center justify-between text-[11px] font-bold text-blue-900">
+              <span>{bi(lang, 'Live Order Status', 'آرڈر کی لائیو صورتحال')}</span>
+              <span className="font-mono text-gray-500">{activeOrders.length} active</span>
+            </div>
+            <div className="space-y-1">
+              {activeOrders.slice(0, 3).map((ord) => {
+                const statusInfo =
+                  ord.status === 'pending_staff'
+                    ? { label: bi(lang, 'Sent · Awaiting Staff', 'موصول · تصدیق کا انتظار'), cls: 'bg-blue-100 text-blue-800' }
+                    : ord.status === 'in_kitchen'
+                    ? { label: bi(lang, 'Preparing in Kitchen', 'کچن میں تیار ہو رہا ہے'), cls: 'bg-amber-100 text-amber-800' }
+                    : ord.status === 'ready'
+                    ? { label: bi(lang, 'Ready to Serve!', 'تیار ہے! ابھی آ رہا ہے'), cls: 'bg-emerald-100 text-emerald-800' }
+                    : { label: bi(lang, 'Served', 'پیش کر دیا گیا'), cls: 'bg-gray-100 text-gray-700' };
+                return (
+                  <div key={ord.id} className="flex items-center justify-between text-[11px] gap-2">
+                    <span className="font-mono font-bold text-gray-700">{ord.orderNumber}</span>
+                    <span className={`px-2 py-0.5 rounded-md font-bold ${statusInfo.cls}`}>
+                      {statusInfo.label}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
         {!effectiveOnline && (
           <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3 space-y-2">
             <div className="flex items-start gap-2">
@@ -1234,6 +1439,75 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
           handleRetryInternet={handleRetryInternet}
           onClose={() => setConnectPromptOpen(false)}
         />
+      )}
+
+      {messagesOpen && (
+        <div className="absolute inset-0 z-40 bg-black/45 flex items-end sm:items-center justify-center p-3">
+          <div className="w-full max-w-sm bg-white rounded-2xl border border-gray-200 shadow-xl overflow-hidden max-h-[82%] flex flex-col">
+            <div className="px-4 py-3 bg-blue-600 text-white flex items-center justify-between">
+              <div className="text-xs font-extrabold flex items-center gap-1.5">
+                <MessageSquare className="w-4 h-4" />
+                <span>{bi(lang, 'Messages & Order Alerts', 'پیغامات اور آرڈر الرٹس')}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMessagesOpen(false)}
+                className="p-1 rounded hover:bg-white/15"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-3.5 overflow-y-auto space-y-2.5 flex-1">
+              {tableMessages.length === 0 ? (
+                <div className="py-8 text-center text-xs text-gray-500">
+                  {bi(
+                    lang,
+                    'No messages from staff yet. Any personal update from the counter appears here live.',
+                    'ابھی تک اسٹاف کا کوئی ذاتی پیغام نہیں آیا۔ کاؤنٹر سے آنے والا ہر پیغام یہاں نظر آئے گا۔'
+                  )}
+                </div>
+              ) : (
+                tableMessages.map((m) => (
+                  <div
+                    key={m.id}
+                    className={`p-3 rounded-xl border text-xs space-y-1 ${
+                      m.readByGuest
+                        ? 'bg-gray-50 border-gray-200'
+                        : 'bg-blue-50 border-blue-400'
+                    }`}
+                  >
+                    <div className="font-bold text-gray-900">{m.message}</div>
+                    <div className="flex items-center justify-between text-[10px] text-gray-500">
+                      <span>
+                        {m.senderName} ({m.senderRole})
+                      </span>
+                      <span className="font-mono">
+                        {new Date(m.createdAt).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </span>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+            {unreadTableMessages.length > 0 && (
+              <div className="p-3 border-t border-gray-200 bg-gray-50">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await apiCall('/api/guest/messages/read', 'POST', { tableId: table.id });
+                    setMessagesOpen(false);
+                  }}
+                  className="w-full py-2.5 rounded-xl bg-blue-600 text-white text-xs font-bold"
+                >
+                  {bi(lang, 'Mark All Read', 'سب پڑھ لیے')}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
       )}
     </div>
   );

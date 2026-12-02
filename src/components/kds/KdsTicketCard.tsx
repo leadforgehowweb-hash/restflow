@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, ChefHat, Clock } from 'lucide-react';
+import { Check, ChefHat, Clock, Smartphone } from 'lucide-react';
 import { KitchenStation, Order, OrderItem, StaffMember } from '../../types/restaurant';
 import { ApiCallFn } from '../../types/api';
 import { URDU_STATIONS, URDU_ZONES } from '../../utils/urduGuestCopy';
@@ -166,6 +166,13 @@ export const KdsTicketCard: React.FC<KdsTicketCardProps> = ({
                 <span className="font-mono text-sm font-bold opacity-90">
                   {order.orderNumber}
                 </span>
+                {(order.source === 'guest_mobile' ||
+                  (!order.source && order.orderType !== 'takeaway' && order.orderType !== 'delivery')) && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-600 text-white text-[10px] font-extrabold shadow-xs">
+                    <Smartphone className="w-3 h-3" />
+                    <span>Mobile QR</span>
+                  </span>
+                )}
               </div>
               <div className="text-xs sm:text-sm font-bold mt-1 opacity-95 truncate">
                 {zoneName} · {zoneUrdu}

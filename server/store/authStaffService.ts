@@ -119,6 +119,7 @@ export function createAuthStaffService(ctx: StoreContext) {
       shiftClosings: ctx.state.shiftClosings || [],
       customers: ctx.state.customers || [],
       branches: ctx.state.branches || [],
+      guestMessages: (ctx.state.guestMessages || []).slice(0, 120),
       serverTime: now,
     };
   };
@@ -167,6 +168,7 @@ export function createAuthStaffService(ctx: StoreContext) {
     shiftClosings: [],
     customers: [],
     branches: ctx.state.branches || [],
+    guestMessages: (ctx.state.guestMessages || []).slice(0, 80),
     serverTime: Date.now(),
   });
 

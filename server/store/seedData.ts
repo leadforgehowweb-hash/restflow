@@ -78,6 +78,7 @@ export function createInitialState(): InternalRestaurantState {
     shiftClosings,
     customers,
     branches,
+    guestMessages: [],
     nextOrderSeq: 135,
     nextReceiptSeq: 2485,
     nextTokenSeq: 203,

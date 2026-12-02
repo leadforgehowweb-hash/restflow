@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import {
   CustomerProfile,
+  GuestMessage,
   Order,
   PaymentMethod,
   PaymentRecord,
@@ -23,6 +24,7 @@ import { ApiCallFn } from '../../types/api';
 import { buildTableGuestUrl } from '../../utils/qrUrl';
 import { QrCodeSvg } from '../QrCodeSvg';
 import { ReceiptPayload } from '../ThermalReceiptModal';
+import { GuestMessageComposer } from './GuestMessageComposer';
 
 interface TableDetailDrawerProps {
   selectedTable: TableState;
@@ -30,6 +32,7 @@ interface TableDetailDrawerProps {
   orders: Order[];
   waiters: StaffMember[];
   customers: CustomerProfile[];
+  guestMessages?: GuestMessage[];
   availableZones: string[];
   currency: string;
   gstPct: number;
@@ -49,6 +52,7 @@ export const TableDetailDrawer: React.FC<TableDetailDrawerProps> = ({
   orders,
   waiters,
   customers,
+  guestMessages = [],
   availableZones,
   currency,
   gstPct,
@@ -369,6 +373,16 @@ export const TableDetailDrawer: React.FC<TableDetailDrawerProps> = ({
             </div>
           )}
         </div>
+
+        <GuestMessageComposer
+          tableId={selectedTable.id}
+          tableLabel={selectedTable.label}
+          sessionId={selectedTable.currentSessionId}
+          orderId={selectedTableOrders[0]?.id || null}
+          orderNumber={selectedTableOrders[0]?.orderNumber || null}
+          guestMessages={guestMessages}
+          apiCall={apiCall}
+        />
 
         <div className="space-y-3 pt-2 border-t border-gray-200">
           <div className="flex items-center justify-between gap-2">

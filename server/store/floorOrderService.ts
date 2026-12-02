@@ -3,6 +3,7 @@ import {
   DeliveryRider,
   DeliveryStatus,
   DishPrepMode,
+  GuestMessage,
   MenuItem,
   Order,
   OrderItem,
@@ -220,6 +221,8 @@ export function createFloorOrderService(ctx: StoreContext) {
     const order: Order = {
       id: `ord-${ctx.state.nextOrderSeq}`,
       orderNumber: `#${ctx.state.nextOrderSeq}`,
+      orderType: 'dine_in',
+      source: 'guest_mobile',
       tableId: table.id,
       tableLabel: table.label,
       sessionId: table.currentSessionId,
@@ -908,6 +911,7 @@ export function createFloorOrderService(ctx: StoreContext) {
       id: `ord-${tokenSeq}-${crypto.randomUUID().slice(0, 4)}`,
       orderNumber,
       orderType,
+      source: 'pos',
       tokenNumber,
       tableId: orderType === 'delivery' ? 'DELIVERY' : 'TAKEAWAY',
       tableLabel: `${orderType === 'delivery' ? 'Delivery' : 'Takeaway'} #${tokenNumber} · ${cleanName}`,
@@ -1047,6 +1051,63 @@ export function createFloorOrderService(ctx: StoreContext) {
     return { ok: true, rider: created };
   };
 
+  const sendGuestMessage = (input: {
+    tableId: string;
+    orderId?: string | null;
+    message: string;
+    staffId: string;
+  }): { ok: true; guestMessage: GuestMessage } | { ok: false; error: string } => {
+    const table = ctx.state.tables.find((t) => t.id === input.tableId);
+    if (!table) return { ok: false, error: 'Table not found.' };
+    const cleanText = String(input.message || '').trim().slice(0, 280);
+    if (!cleanText) return { ok: false, error: 'Message cannot be empty.' };
+    const staff = ctx.getStaffById(input.staffId);
+    if (!staff) return { ok: false, error: 'Staff member not found.' };
+    const linkedOrder = input.orderId
+      ? ctx.state.orders.find((o) => o.id === input.orderId && o.tableId === table.id)
+      : undefined;
+
+    if (!Array.isArray(ctx.state.guestMessages)) ctx.state.guestMessages = [];
+    const msg: GuestMessage = {
+      id: `gmsg-${crypto.randomUUID().slice(0, 8)}`,
+      tableId: table.id,
+      tableLabel: table.label,
+      sessionId: table.currentSessionId,
+      orderId: linkedOrder?.id || null,
+      orderNumber: linkedOrder?.orderNumber || null,
+      senderStaffId: staff.id,
+      senderName: staff.name,
+      senderRole: staff.role,
+      message: cleanText,
+      createdAt: Date.now(),
+      readByGuest: false,
+      readAt: null,
+    };
+    ctx.state.guestMessages.unshift(msg);
+    if (ctx.state.guestMessages.length > 250) {
+      ctx.state.guestMessages = ctx.state.guestMessages.slice(0, 250);
+    }
+    ctx.schedulePersist();
+    return { ok: true, guestMessage: msg };
+  };
+
+  const markGuestMessagesRead = (tableId: string): boolean => {
+    const table = ctx.state.tables.find((t) => t.id === tableId);
+    if (!table) return false;
+    if (!Array.isArray(ctx.state.guestMessages)) return true;
+    const now = Date.now();
+    let changed = false;
+    for (const m of ctx.state.guestMessages) {
+      if (m.tableId === table.id && m.sessionId === table.currentSessionId && !m.readByGuest) {
+        m.readByGuest = true;
+        m.readAt = now;
+        changed = true;
+      }
+    }
+    if (changed) ctx.schedulePersist();
+    return true;
+  };
+
   return {
     setKdsTargetMinutes,
     placeGuestOrder,
@@ -1070,5 +1131,7 @@ export function createFloorOrderService(ctx: StoreContext) {
     createDirectOrder,
     updateOrderDelivery,
     upsertRider,
+    sendGuestMessage,
+    markGuestMessagesRead,
   };
 }

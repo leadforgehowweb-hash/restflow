@@ -1,5 +1,19 @@
-import React from 'react';
-import { AlertTriangle, Bell, Menu, Smartphone, X } from 'lucide-react';
+import React, { useState } from 'react';
+import {
+  AlertTriangle,
+  Bell,
+  BellRing,
+  CheckCheck,
+  ChefHat,
+  Menu,
+  Package,
+  Smartphone,
+  Trash2,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import type { AppNotification } from '../../hooks/useRestaurantSocket';
 import {
   BranchProfile,
   InventoryItem,
@@ -22,6 +36,15 @@ interface TopHeaderBarProps {
   splitGuestOpen: boolean;
   setSplitGuestOpen: React.Dispatch<React.SetStateAction<boolean>>;
   guestTableId: string;
+  notifications: AppNotification[];
+  unreadNotificationCount: number;
+  soundEnabled: boolean;
+  toggleSound: () => void;
+  browserNotifPermission: 'default' | 'granted' | 'denied' | 'unsupported';
+  requestBrowserNotifPermission: () => Promise<string>;
+  markNotificationRead: (id: string) => void;
+  markAllNotificationsRead: () => void;
+  clearNotifications: () => void;
 }
 
 export const TopHeaderBar: React.FC<TopHeaderBarProps> = ({
@@ -38,7 +61,22 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = ({
   splitGuestOpen,
   setSplitGuestOpen,
   guestTableId,
+  notifications,
+  unreadNotificationCount,
+  soundEnabled,
+  toggleSound,
+  browserNotifPermission,
+  requestBrowserNotifPermission,
+  markNotificationRead,
+  markAllNotificationsRead,
+  clearNotifications,
 }) => {
+  const [notifInboxOpen, setNotifInboxOpen] = useState(false);
+
+  const livePendingOrders = state.orders.filter((o) => o.status === 'pending_staff');
+  const liveWaiterCalls = state.tables.filter((t) => t.waiterCall.active);
+  const badgeTotal = unreadNotificationCount > 0 ? unreadNotificationCount : livePendingOrders.length + liveWaiterCalls.length;
+
   return (
     <header className="h-16 bg-white border-b border-gray-200 px-4 sm:px-6 flex items-center justify-between gap-4 shrink-0">
       <div className="flex items-center gap-3 min-w-0">
@@ -58,12 +96,219 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = ({
         </div>
       </div>
 
-      <div className="flex items-center gap-2.5 shrink-0">
+      <div className="flex items-center gap-2 shrink-0">
+        {/* Live Sound Toggle */}
+        <button
+          type="button"
+          onClick={toggleSound}
+          className={`px-2.5 py-2 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+            soundEnabled
+              ? 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100'
+              : 'border-gray-200 bg-white text-gray-500 hover:bg-gray-50'
+          }`}
+          title={soundEnabled ? 'Alert Sound ON (click to mute)' : 'Alert Sound MUTED (click to unmute)'}
+        >
+          {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+          <span className="hidden xl:inline">{soundEnabled ? 'Sound On' : 'Muted'}</span>
+        </button>
+
+        {/* Live Orders & Waiter Notification Bell */}
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => {
+              setStockAlertOpen(false);
+              setNotifInboxOpen((v) => !v);
+            }}
+            className={`relative px-3 py-2 rounded-lg border text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
+              badgeTotal > 0
+                ? 'border-blue-500 bg-blue-600 text-white hover:bg-blue-700 shadow-xs'
+                : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50'
+            }`}
+            title="Live Mobile Orders & Waiter Notifications"
+          >
+            <BellRing className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Live Alerts</span>
+            {badgeTotal > 0 && (
+              <span
+                className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-extrabold leading-none ${
+                  unreadNotificationCount > 0 || livePendingOrders.length > 0
+                    ? 'bg-white text-blue-700'
+                    : 'bg-red-600 text-white'
+                }`}
+              >
+                {badgeTotal}
+              </span>
+            )}
+          </button>
+
+          {notifInboxOpen && (
+            <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white border border-gray-200 rounded-2xl shadow-xl z-50 overflow-hidden">
+              <div className="px-4 py-3 bg-blue-600 text-white flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-extrabold flex items-center gap-1.5">
+                    <Bell className="w-3.5 h-3.5" />
+                    <span>Live Alerts · لائیو نوٹیفیکیشن</span>
+                  </div>
+                  <div className="text-[11px] text-blue-100">
+                    {livePendingOrders.length} mobile orders · {liveWaiterCalls.length} waiter calls
+                  </div>
+                </div>
+                <div className="flex items-center gap-1">
+                  {notifications.length > 0 && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={markAllNotificationsRead}
+                        className="p-1.5 rounded hover:bg-white/15 text-white"
+                        title="Mark all read"
+                      >
+                        <CheckCheck className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={clearNotifications}
+                        className="p-1.5 rounded hover:bg-white/15 text-white"
+                        title="Clear alerts"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setNotifInboxOpen(false)}
+                    className="p-1 rounded hover:bg-white/15"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Browser Push Notification Permission Strip */}
+              {browserNotifPermission !== 'unsupported' && (
+                <div className="px-4 py-2 bg-gray-50 border-b border-gray-200 flex items-center justify-between gap-2 text-[11px]">
+                  <span className="text-gray-600 font-medium">
+                    {browserNotifPermission === 'granted'
+                      ? 'Browser popup alerts active'
+                      : browserNotifPermission === 'denied'
+                      ? 'Browser popups blocked in site settings'
+                      : 'Get popup alerts even in background tabs'}
+                  </span>
+                  {browserNotifPermission === 'default' && (
+                    <button
+                      type="button"
+                      onClick={() => void requestBrowserNotifPermission()}
+                      className="px-2.5 py-1 rounded-md bg-blue-600 text-white font-bold hover:bg-blue-700 shrink-0"
+                    >
+                      Enable Popups
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <div className="max-h-80 overflow-y-auto divide-y divide-gray-100">
+                {/* Active Waiting Mobile Orders Summary */}
+                {livePendingOrders.map((ord) => (
+                  <div
+                    key={`live-${ord.id}`}
+                    className="px-4 py-2.5 bg-blue-50/70 flex items-start justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold text-blue-900 flex items-center gap-1.5">
+                        <Smartphone className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                        <span className="truncate">
+                          Waiting Mobile Order · {ord.tableLabel} ({ord.orderNumber})
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-blue-700">
+                        {ord.items.reduce((s, i) => s + i.qty, 0)} items · {state.settings.currency}
+                        {ord.total.toLocaleString()}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveNav('floor');
+                        setNotifInboxOpen(false);
+                      }}
+                      className="px-2 py-1 rounded bg-blue-600 text-white text-[11px] font-bold shrink-0 hover:bg-blue-700"
+                    >
+                      Open
+                    </button>
+                  </div>
+                ))}
+
+                {notifications.length === 0 && livePendingOrders.length === 0 && liveWaiterCalls.length === 0 ? (
+                  <div className="p-6 text-center text-xs text-gray-500">
+                    Koi naya alert nahi hai. Jab guest mobile se order bheje ga ya waiter call kare ga to yahan aur sound ke sath notification aye ga.
+                  </div>
+                ) : (
+                  notifications.map((n) => (
+                    <button
+                      key={n.id}
+                      type="button"
+                      onClick={() => {
+                        markNotificationRead(n.id);
+                        if (n.kind === 'order_ready') setActiveNav('kds');
+                        else setActiveNav('floor');
+                        setNotifInboxOpen(false);
+                      }}
+                      className={`w-full text-left px-4 py-2.5 flex items-start gap-2.5 transition-colors hover:bg-gray-50 ${
+                        !n.read ? 'bg-blue-50/40' : 'bg-white'
+                      }`}
+                    >
+                      <span
+                        className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
+                          n.kind === 'mobile_order'
+                            ? 'bg-blue-100 text-blue-700'
+                            : n.kind === 'waiter_call'
+                            ? 'bg-red-100 text-red-700'
+                            : 'bg-emerald-100 text-emerald-700'
+                        }`}
+                      >
+                        {n.kind === 'mobile_order' ? (
+                          <Smartphone className="w-3.5 h-3.5" />
+                        ) : n.kind === 'waiter_call' ? (
+                          <BellRing className="w-3.5 h-3.5" />
+                        ) : (
+                          <ChefHat className="w-3.5 h-3.5" />
+                        )}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-gray-900 truncate">{n.title}</span>
+                          {!n.read && (
+                            <span className="text-[10px] font-extrabold text-blue-700 bg-blue-100 px-1.5 py-0.5 rounded">
+                              NEW
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-gray-600 line-clamp-2">{n.body}</div>
+                        <div className="text-[10px] text-gray-400 mt-0.5 font-mono">
+                          {new Date(n.createdAt).toLocaleTimeString([], {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                            second: '2-digit',
+                          })}
+                        </div>
+                      </div>
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
         {hasPermission('inventory:view') && (
           <div className="relative">
             <button
               type="button"
-              onClick={() => setStockAlertOpen((v) => !v)}
+              onClick={() => {
+                setNotifInboxOpen(false);
+                setStockAlertOpen((v) => !v);
+              }}
               className={`relative px-3 py-2 rounded-lg border text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
                 lowStockCount > 0
                   ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
@@ -71,7 +316,7 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = ({
               }`}
               title="Pre-depletion Store Stock Notifications"
             >
-              <Bell className={`w-3.5 h-3.5 ${lowStockCount > 0 ? 'text-amber-600 animate-pulse' : ''}`} />
+              <Package className={`w-3.5 h-3.5 ${lowStockCount > 0 ? 'text-amber-600' : ''}`} />
               <span className="hidden sm:inline">Stock Alerts</span>
               {lowStockCount > 0 && (
                 <span className="px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-mono font-extrabold leading-none">

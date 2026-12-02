@@ -204,6 +204,8 @@ class RestaurantStore {
   public createDirectOrder = (...a: Parameters<typeof this.floorOrder.createDirectOrder>) => this.floorOrder.createDirectOrder(...a);
   public updateOrderDelivery = (...a: Parameters<typeof this.floorOrder.updateOrderDelivery>) => this.floorOrder.updateOrderDelivery(...a);
   public upsertRider = (...a: Parameters<typeof this.floorOrder.upsertRider>) => this.floorOrder.upsertRider(...a);
+  public sendGuestMessage = (...a: Parameters<typeof this.floorOrder.sendGuestMessage>) => this.floorOrder.sendGuestMessage(...a);
+  public markGuestMessagesRead = (tableId: string) => this.floorOrder.markGuestMessagesRead(tableId);
 
   // Inventory
   public adjustInventory = (...a: Parameters<typeof this.inventorySvc.adjustInventory>) => this.inventorySvc.adjustInventory(...a);

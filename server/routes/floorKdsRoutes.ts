@@ -174,6 +174,39 @@ export function registerFloorKdsMenuRoutes(app: Express, broadcastState: Broadca
     res.json({ ok: true, state: store.getScopedStateForStaff(req.staffId!) });
   });
 
+  app.post('/api/tables/:id/message', requireStaffPermission(), (req: AuthedRequest, res) => {
+    const canMsg =
+      store.isPrimaryOwner(req.staffId!) ||
+      store.hasPermission(req.staffId!, 'orders:accept') ||
+      store.hasPermission(req.staffId!, 'floor:manage') ||
+      store.hasPermission(req.staffId!, 'floor:view') ||
+      store.hasPermission(req.staffId!, 'kds:bump');
+    if (!canMsg) {
+      res.status(403).json({ error: 'Role is not allowed to message guests.' });
+      return;
+    }
+    const { message, orderId } = req.body || {};
+    const result = store.sendGuestMessage({
+      tableId: req.params.id,
+      orderId: typeof orderId === 'string' ? orderId : null,
+      message: String(message || ''),
+      staffId: req.staffId!,
+    });
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    broadcastState('guest:message', {
+      tableId: req.params.id,
+      guestMessageId: result.guestMessage.id,
+    });
+    res.json({
+      ok: true,
+      guestMessage: result.guestMessage,
+      state: store.getScopedStateForStaff(req.staffId!),
+    });
+  });
+
   app.post('/api/tables/transfer', requireStaffPermission('floor:manage'), (req: AuthedRequest, res) => {
     const { fromTableId, toTableId, mode } = req.body || {};
     const result = store.transferOrMergeTable({

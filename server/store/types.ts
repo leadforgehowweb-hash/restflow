@@ -8,6 +8,7 @@ import {
   DeliveryRider,
   DevicePairingTicket,
   ExpenseRecord,
+  GuestMessage,
   InventoryItem,
   InventoryLog,
   MenuItem,
@@ -73,6 +74,7 @@ export interface InternalRestaurantState {
   shiftClosings: ShiftClosingReport[];
   customers: CustomerProfile[];
   branches: BranchProfile[];
+  guestMessages: GuestMessage[];
   nextOrderSeq: number;
   nextReceiptSeq: number;
   nextTokenSeq: number;

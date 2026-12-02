@@ -532,6 +532,7 @@ export const WaiterMobileView: React.FC<WaiterMobileViewProps> = ({
             allBroadcastAlerts={allBroadcastAlerts}
             awaitingGuestConfirm={awaitingGuestConfirm}
             myPendingOrders={myPendingOrders}
+            guestMessages={state.guestMessages}
             lastAcceptedDispatch={lastAcceptedDispatch}
             setLastAcceptedDispatch={setLastAcceptedDispatch}
             formatTimer={formatTimer}

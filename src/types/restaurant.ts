@@ -245,7 +245,25 @@ export interface OrderItem {
 
 export type OrderType = 'dine_in' | 'takeaway' | 'delivery';
 
+export type OrderSource = 'guest_mobile' | 'pos' | 'waiter';
+
 export type DeliveryStatus = 'pending' | 'out_for_delivery' | 'delivered';
+
+export interface GuestMessage {
+  id: string;
+  tableId: string;
+  tableLabel: string;
+  sessionId: string;
+  orderId?: string | null;
+  orderNumber?: string | null;
+  senderStaffId: string;
+  senderName: string;
+  senderRole: RoleId;
+  message: string;
+  createdAt: number;
+  readByGuest: boolean;
+  readAt?: number | null;
+}
 
 export interface DeliveryRider {
   id: string;
@@ -352,6 +370,7 @@ export interface Order {
   id: string;
   orderNumber: string;
   orderType?: OrderType;
+  source?: OrderSource;
   tokenNumber?: string;
   tableId: string;
   tableLabel: string;
@@ -648,6 +667,7 @@ export interface PublicRestaurantState {
   shiftClosings?: ShiftClosingReport[];
   customers?: CustomerProfile[];
   branches?: BranchProfile[];
+  guestMessages?: GuestMessage[];
   serverTime: number;
 }
 

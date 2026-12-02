@@ -5,6 +5,7 @@ import { PublicRestaurantState } from '../../types/restaurant';
 import { buildTableGuestUrl, setStoredQrBaseUrl } from '../../utils/qrUrl';
 import { GuestMobileView } from '../GuestMobileView';
 import { QrCodeSvg } from '../QrCodeSvg';
+import type { ToastTone } from './ToastStack';
 
 interface GuestQrHubViewProps {
   state: PublicRestaurantState;
@@ -21,6 +22,8 @@ interface GuestQrHubViewProps {
   connected: boolean;
   isOfflineFallback: boolean;
   onRetryConnection: () => Promise<boolean>;
+  pushToast?: (tone: ToastTone, text: string) => void;
+  soundEnabled?: boolean;
 }
 
 export const GuestQrHubView: React.FC<GuestQrHubViewProps> = ({
@@ -38,6 +41,8 @@ export const GuestQrHubView: React.FC<GuestQrHubViewProps> = ({
   connected,
   isOfflineFallback,
   onRetryConnection,
+  pushToast,
+  soundEnabled,
 }) => {
   return (
     <div className="max-w-5xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
@@ -195,6 +200,8 @@ export const GuestQrHubView: React.FC<GuestQrHubViewProps> = ({
           connected={connected}
           isOfflineFallback={isOfflineFallback}
           onRetryConnection={onRetryConnection}
+          pushToast={pushToast}
+          soundEnabled={soundEnabled}
         />
       </div>
     </div>

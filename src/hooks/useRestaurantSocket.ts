@@ -10,11 +10,30 @@ import {
   PublicRestaurantState,
   StaffMember,
 } from '../types/restaurant';
+import {
+  bindAudioUnlockListener,
+  getBrowserNotificationStatus,
+  playAlertChime,
+  requestBrowserNotificationPermission,
+  sendBrowserNotification,
+} from '../utils/soundAlerts';
+import type { ToastTone } from '../components/layout/ToastStack';
 
 export interface ToastMessage {
   id: string;
-  tone: 'success' | 'error' | 'info';
+  tone: ToastTone;
   text: string;
+}
+
+export interface AppNotification {
+  id: string;
+  kind: 'mobile_order' | 'waiter_call' | 'order_ready' | 'guest_message' | 'order_status';
+  title: string;
+  body: string;
+  tableId?: string;
+  orderId?: string;
+  createdAt: number;
+  read: boolean;
 }
 
 export interface AuthBootstrapStatus {
@@ -24,6 +43,8 @@ export interface AuthBootstrapStatus {
   device: AuthorizedDevice | null;
   staffHasPin: boolean;
 }
+
+const SOUND_PREF_KEY = 'howweb_sound_alerts_v1';
 
 export function useRestaurantSocket() {
   const [state, setState] = useState<PublicRestaurantState | null>(null);
@@ -45,6 +66,17 @@ export function useRestaurantSocket() {
   });
   const [cloudPollLive, setCloudPollLive] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(SOUND_PREF_KEY) !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  const [browserNotifPermission, setBrowserNotifPermission] = useState<
+    'default' | 'granted' | 'denied' | 'unsupported'
+  >(() => getBrowserNotificationStatus());
 
   // Bearer session token stays strictly in React memory (never persisted to localStorage)
   const tokenRef = useRef<string | null>(null);
@@ -52,70 +84,197 @@ export function useRestaurantSocket() {
   const reconnectTimer = useRef<number | null>(null);
   const wsFailedCountRef = useRef(0);
   const prevInvSnapshotRef = useRef<Map<string, number> | null>(null);
+  const soundEnabledRef = useRef<boolean>(soundEnabled);
+  soundEnabledRef.current = soundEnabled;
+
+  // Baseline tracking for live diff notifications across both WebSocket and Vercel Polling
+  const staffBaselineSeededRef = useRef(false);
+  const seenPendingOrderIdsRef = useRef<Set<string>>(new Set());
+  const seenReadyOrderIdsRef = useRef<Set<string>>(new Set());
+  const seenWaiterCallTsRef = useRef<Map<string, number>>(new Map());
+
+  useEffect(() => {
+    bindAudioUnlockListener();
+  }, []);
 
   const pushToast = useCallback((tone: ToastMessage['tone'], text: string) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    setToasts((prev) => [...prev.slice(-3), { id, tone, text }]);
+    setToasts((prev) => [...prev.slice(-4), { id, tone, text }]);
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 4500);
+    }, 5200);
   }, []);
 
-  const playLowStockBeep = useCallback(() => {
-    try {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return;
-      const ctx = new AudioCtx();
-      const now = ctx.currentTime;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(740, now);
-      osc.frequency.setValueAtTime(587, now + 0.12);
-      gain.gain.setValueAtTime(0.08, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.3);
-      osc.onended = () => ctx.close().catch(() => undefined);
-    } catch {
-      // ignore audio autoplay restrictions
-    }
-  }, []);
+  const pushNotification = useCallback(
+    (entry: Omit<AppNotification, 'id' | 'createdAt' | 'read'>) => {
+      const notif: AppNotification = {
+        ...entry,
+        id: `ntf-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        createdAt: Date.now(),
+        read: false,
+      };
+      setNotifications((prev) => [notif, ...prev].slice(0, 40));
+    },
+    []
+  );
 
-  const inspectLowStockTransitions = useCallback(
-    (nextState: PublicRestaurantState) => {
-      if (!tokenRef.current || !Array.isArray(nextState.inventory) || nextState.inventory.length === 0) {
-        return;
+  const toggleSound = useCallback(() => {
+    setSoundEnabled((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(SOUND_PREF_KEY, String(next));
+      } catch {
+        // ignore storage restrictions
       }
-      const prevMap = prevInvSnapshotRef.current;
-      const nextMap = new Map<string, number>();
-      let alerted = false;
-      for (const item of nextState.inventory) {
-        nextMap.set(item.id, item.quantity);
-        if (prevMap && prevMap.has(item.id)) {
-          const prevQty = prevMap.get(item.id)!;
-          if (prevQty > 0 && item.quantity <= 0) {
-            pushToast('error', `OUT OF STOCK: ${item.name} khatam ho gaya! (0 ${item.unit})`);
-            alerted = true;
-          } else if (prevQty > item.parLevel && item.quantity > 0 && item.quantity <= item.parLevel) {
-            pushToast(
-              'info',
-              `LOW STOCK ALERT: ${item.name} khatam hone wala hai (${item.quantity} ${item.unit} bacha, limit ${item.parLevel} ${item.unit})`
-            );
-            alerted = true;
+      if (next) {
+        playAlertChime('message', true);
+      }
+      return next;
+    });
+  }, []);
+
+  const requestBrowserNotifPermission = useCallback(async () => {
+    const perm = await requestBrowserNotificationPermission();
+    setBrowserNotifPermission(perm);
+    if (perm === 'granted') {
+      pushToast('success', 'Browser alerts enabled! Live notifications will pop up.');
+      playAlertChime('message', soundEnabledRef.current);
+    } else if (perm === 'denied') {
+      pushToast('error', 'Browser notifications blocked in browser settings.');
+    }
+    return perm;
+  }, [pushToast]);
+
+  const markNotificationRead = useCallback((id: string) => {
+    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
+  }, []);
+
+  const markAllNotificationsRead = useCallback(() => {
+    setNotifications((prev) => prev.map((n) => (n.read ? n : { ...n, read: true })));
+  }, []);
+
+  const clearNotifications = useCallback(() => {
+    setNotifications([]);
+  }, []);
+
+  const inspectLiveTransitions = useCallback(
+    (nextState: PublicRestaurantState) => {
+      // 1. Inventory low-stock / out-of-stock notifications
+      if (tokenRef.current && Array.isArray(nextState.inventory) && nextState.inventory.length > 0) {
+        const prevMap = prevInvSnapshotRef.current;
+        const nextMap = new Map<string, number>();
+        let stockAlerted = false;
+        for (const item of nextState.inventory) {
+          nextMap.set(item.id, item.quantity);
+          if (prevMap && prevMap.has(item.id)) {
+            const prevQty = prevMap.get(item.id)!;
+            if (prevQty > 0 && item.quantity <= 0) {
+              pushToast('error', `OUT OF STOCK: ${item.name} khatam ho gaya! (0 ${item.unit})`);
+              stockAlerted = true;
+            } else if (prevQty > item.parLevel && item.quantity > 0 && item.quantity <= item.parLevel) {
+              pushToast(
+                'info',
+                `LOW STOCK ALERT: ${item.name} khatam hone wala hai (${item.quantity} ${item.unit} bacha, limit ${item.parLevel} ${item.unit})`
+              );
+              stockAlerted = true;
+            }
           }
         }
+        prevInvSnapshotRef.current = nextMap;
+        if (stockAlerted) {
+          playAlertChime('stock', soundEnabledRef.current);
+        }
       }
-      prevInvSnapshotRef.current = nextMap;
-      if (alerted) {
-        playLowStockBeep();
+
+      // 2. Live Mobile Orders, Waiter Calls, and Kitchen Ready notifications (Staff session active)
+      if (!tokenRef.current) {
+        staffBaselineSeededRef.current = false;
+        return;
       }
+
+      const pendingOrders = (nextState.orders || []).filter((o) => o.status === 'pending_staff');
+      const readyOrders = (nextState.orders || []).filter((o) => o.status === 'ready');
+      const activeCalls = (nextState.tables || []).filter(
+        (t) => t.waiterCall.active && t.waiterCall.requestedAt
+      );
+
+      if (!staffBaselineSeededRef.current) {
+        seenPendingOrderIdsRef.current = new Set(pendingOrders.map((o) => o.id));
+        seenReadyOrderIdsRef.current = new Set(readyOrders.map((o) => o.id));
+        seenWaiterCallTsRef.current = new Map(
+          activeCalls.map((t) => [t.id, t.waiterCall.requestedAt || 0])
+        );
+        staffBaselineSeededRef.current = true;
+        return;
+      }
+
+      // Detect newly received Mobile / Pending Orders
+      const nextPendingSet = new Set<string>();
+      for (const ord of pendingOrders) {
+        nextPendingSet.add(ord.id);
+        if (!seenPendingOrderIdsRef.current.has(ord.id)) {
+          const itemCount = ord.items.reduce((s, it) => s + it.qty, 0);
+          const currency = nextState.settings?.currency || 'Rs. ';
+          const title = `Mobile Order ${ord.orderNumber} · ${ord.tableLabel}`;
+          const body = `${itemCount} items · ${currency}${ord.total.toLocaleString()} — Tap to accept`;
+          pushNotification({
+            kind: 'mobile_order',
+            title,
+            body,
+            tableId: ord.tableId,
+            orderId: ord.id,
+          });
+          pushToast('mobile', `📱 New Mobile Order: ${ord.tableLabel} (${ord.orderNumber}) · ${currency}${ord.total.toLocaleString()}`);
+          playAlertChime('order', soundEnabledRef.current);
+          sendBrowserNotification(title, body, `ord-${ord.id}`);
+        }
+      }
+      seenPendingOrderIdsRef.current = nextPendingSet;
+
+      // Detect new Waiter Calls
+      const nextWaiterCallMap = new Map<string, number>();
+      for (const tbl of activeCalls) {
+        const ts = tbl.waiterCall.requestedAt || 0;
+        nextWaiterCallMap.set(tbl.id, ts);
+        const prevTs = seenWaiterCallTsRef.current.get(tbl.id);
+        if (prevTs !== ts) {
+          const reason = tbl.waiterCall.reason || 'Guest assistance requested';
+          const title = `Waiter Call · ${tbl.label}`;
+          pushNotification({
+            kind: 'waiter_call',
+            title,
+            body: reason,
+            tableId: tbl.id,
+          });
+          pushToast('error', `🔔 Waiter Call (${tbl.label}): ${reason}`);
+          playAlertChime('urgent', soundEnabledRef.current);
+          sendBrowserNotification(title, reason, `call-${tbl.id}-${ts}`);
+        }
+      }
+      seenWaiterCallTsRef.current = nextWaiterCallMap;
+
+      // Detect newly Ready Kitchen orders
+      const nextReadySet = new Set<string>();
+      for (const ord of readyOrders) {
+        nextReadySet.add(ord.id);
+        if (!seenReadyOrderIdsRef.current.has(ord.id)) {
+          const title = `Order Ready · ${ord.tableLabel} (${ord.orderNumber})`;
+          const body = 'Kitchen finished preparing — ready to serve!';
+          pushNotification({
+            kind: 'order_ready',
+            title,
+            body,
+            tableId: ord.tableId,
+            orderId: ord.id,
+          });
+          pushToast('success', `🍽️ Ready to Serve: ${ord.tableLabel} (${ord.orderNumber})`);
+          playAlertChime('ready', soundEnabledRef.current);
+          sendBrowserNotification(title, body, `ready-${ord.id}`);
+        }
+      }
+      seenReadyOrderIdsRef.current = nextReadySet;
     },
-    [playLowStockBeep, pushToast]
+    [pushNotification, pushToast]
   );
 
   const authenticateWs = useCallback((token: string | null) => {
@@ -192,7 +351,7 @@ export function useRestaurantSocket() {
 
   const applyServerStateSnapshot = useCallback(
     (data: PublicRestaurantState) => {
-      inspectLowStockTransitions(data);
+      inspectLiveTransitions(data);
       setState(data);
       saveGuestOfflineCache(data);
       setIsOfflineFallback(false);
@@ -209,7 +368,7 @@ export function useRestaurantSocket() {
         return updated || prev;
       });
     },
-    [inspectLowStockTransitions]
+    [inspectLiveTransitions]
   );
 
   const pollStateLightweight = useCallback(async (): Promise<boolean> => {
@@ -666,7 +825,7 @@ export function useRestaurantSocket() {
         }
         const data = parsed.data;
         if (data.state) {
-          inspectLowStockTransitions(data.state);
+          inspectLiveTransitions(data.state);
           setState(data.state);
           saveGuestOfflineCache(data.state);
           setIsOfflineFallback(false);
@@ -681,7 +840,7 @@ export function useRestaurantSocket() {
         return { ok: false, error: 'Network error' };
       }
     },
-    [inspectLowStockTransitions, pushToast]
+    [inspectLiveTransitions, pushToast]
   );
 
   const permissions = useMemo(() => {
@@ -704,6 +863,10 @@ export function useRestaurantSocket() {
   );
 
   const isLiveConnected = connected || (cloudPollLive && browserOnline && !isOfflineFallback);
+  const unreadNotificationCount = useMemo(
+    () => notifications.filter((n) => !n.read).length,
+    [notifications]
+  );
 
   return {
     state,
@@ -728,5 +891,14 @@ export function useRestaurantSocket() {
     apiCall,
     toasts,
     pushToast,
+    notifications,
+    unreadNotificationCount,
+    soundEnabled,
+    toggleSound,
+    browserNotifPermission,
+    requestBrowserNotifPermission,
+    markNotificationRead,
+    markAllNotificationsRead,
+    clearNotifications,
   };
 }

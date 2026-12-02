@@ -36,6 +36,17 @@ export function registerGuestRoutes(app: Express, broadcastState: BroadcastFn) {
     res.json({ ok: true, confirmed: result.confirmed, state: store.getGuestSafeState() });
   });
 
+  app.post('/api/guest/messages/read', (req, res) => {
+    const { tableId } = req.body || {};
+    const ok = store.markGuestMessagesRead(String(tableId || ''));
+    if (!ok) {
+      res.status(404).json({ error: 'Table not found.' });
+      return;
+    }
+    broadcastState('guest:message_read', { tableId });
+    res.json({ ok: true, state: store.getGuestSafeState() });
+  });
+
   app.post('/api/guest/waiter-review', (req, res) => {
     const { tableId, waiterId, rating, comment, suggestion } = req.body || {};
     const result = store.submitWaiterReview({

@@ -591,6 +591,10 @@ export function migrateParsedState(
           parsed.customers = seed.customers;
           migrated = true;
         }
+        if (!Array.isArray(parsed.guestMessages)) {
+          parsed.guestMessages = [];
+          migrated = true;
+        }
         if (typeof parsed.settings.gstPct !== 'number') {
           parsed.settings.gstPct = 5;
           migrated = true;

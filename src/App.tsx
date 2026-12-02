@@ -63,6 +63,16 @@ export default function App() {
     retryConnection,
     apiCall,
     toasts,
+    pushToast,
+    notifications,
+    unreadNotificationCount,
+    soundEnabled,
+    toggleSound,
+    browserNotifPermission,
+    requestBrowserNotifPermission,
+    markNotificationRead,
+    markAllNotificationsRead,
+    clearNotifications,
   } = useRestaurantSocket();
 
   const initialParams = useMemo(() => {
@@ -195,6 +205,8 @@ export default function App() {
           connected={connected}
           isOfflineFallback={isOfflineFallback}
           onRetryConnection={retryConnection}
+          pushToast={pushToast}
+          soundEnabled={soundEnabled}
         />
         <ToastStack toasts={toasts} />
       </div>
@@ -250,13 +262,32 @@ export default function App() {
               </span>
             )}
           </div>
-          <button
-            onClick={() => logoutStaff(false)}
-            className="text-xs font-bold text-rose-700 hover:bg-rose-50 px-3 py-1.5 rounded-lg border border-rose-200 inline-flex items-center gap-1.5"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>Lock / Sign Out</span>
-          </button>
+          <div className="flex items-center gap-2">
+            {unreadNotificationCount > 0 && (
+              <button
+                type="button"
+                onClick={markAllNotificationsRead}
+                className="px-2.5 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-bold inline-flex items-center gap-1"
+              >
+                <BellRing className="w-3.5 h-3.5" />
+                <span>{unreadNotificationCount} New</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={toggleSound}
+              className="text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-gray-200 bg-gray-50 text-gray-700"
+            >
+              {soundEnabled ? 'Sound On' : 'Muted'}
+            </button>
+            <button
+              onClick={() => logoutStaff(false)}
+              className="text-xs font-bold text-rose-700 hover:bg-rose-50 px-3 py-1.5 rounded-lg border border-rose-200 inline-flex items-center gap-1.5"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Lock / Sign Out</span>
+            </button>
+          </div>
         </div>
         <div className="max-w-5xl mx-auto">
           <WaiterMobileView
@@ -525,6 +556,15 @@ export default function App() {
           splitGuestOpen={splitGuestOpen}
           setSplitGuestOpen={setSplitGuestOpen}
           guestTableId={guestTableId}
+          notifications={notifications}
+          unreadNotificationCount={unreadNotificationCount}
+          soundEnabled={soundEnabled}
+          toggleSound={toggleSound}
+          browserNotifPermission={browserNotifPermission}
+          requestBrowserNotifPermission={requestBrowserNotifPermission}
+          markNotificationRead={markNotificationRead}
+          markAllNotificationsRead={markAllNotificationsRead}
+          clearNotifications={clearNotifications}
         />
 
         {/* Workspace Viewport (+ Optional Side-by-Side Guest Phone Simulator) */}
@@ -604,6 +644,8 @@ export default function App() {
                     connected={connected}
                     isOfflineFallback={isOfflineFallback}
                     onRetryConnection={retryConnection}
+                    pushToast={pushToast}
+                    soundEnabled={soundEnabled}
                   />
                 )}
                 {activeNav === 'menu' && (
@@ -697,6 +739,8 @@ export default function App() {
                   connected={connected}
                   isOfflineFallback={isOfflineFallback}
                   onRetryConnection={retryConnection}
+                  pushToast={pushToast}
+                  soundEnabled={soundEnabled}
                 />
               </div>
             </aside>

@@ -190,6 +190,7 @@ function createAuthStaffService(ctx) {
       shiftClosings: ctx.state.shiftClosings || [],
       customers: ctx.state.customers || [],
       branches: ctx.state.branches || [],
+      guestMessages: (ctx.state.guestMessages || []).slice(0, 120),
       serverTime: now
     };
   };
@@ -237,6 +238,7 @@ function createAuthStaffService(ctx) {
     shiftClosings: [],
     customers: [],
     branches: ctx.state.branches || [],
+    guestMessages: (ctx.state.guestMessages || []).slice(0, 80),
     serverTime: Date.now()
   });
   const getScopedStateForStaff = (staffId) => {
@@ -1604,6 +1606,8 @@ function createFloorOrderService(ctx) {
     const order = {
       id: `ord-${ctx.state.nextOrderSeq}`,
       orderNumber: `#${ctx.state.nextOrderSeq}`,
+      orderType: "dine_in",
+      source: "guest_mobile",
       tableId: table.id,
       tableLabel: table.label,
       sessionId: table.currentSessionId,
@@ -2155,6 +2159,7 @@ function createFloorOrderService(ctx) {
       id: `ord-${tokenSeq}-${crypto4.randomUUID().slice(0, 4)}`,
       orderNumber,
       orderType,
+      source: "pos",
       tokenNumber,
       tableId: orderType === "delivery" ? "DELIVERY" : "TAKEAWAY",
       tableLabel: `${orderType === "delivery" ? "Delivery" : "Takeaway"} #${tokenNumber} \xB7 ${cleanName}`,
@@ -2277,6 +2282,53 @@ function createFloorOrderService(ctx) {
     ctx.schedulePersist();
     return { ok: true, rider: created };
   };
+  const sendGuestMessage = (input) => {
+    const table = ctx.state.tables.find((t) => t.id === input.tableId);
+    if (!table) return { ok: false, error: "Table not found." };
+    const cleanText = String(input.message || "").trim().slice(0, 280);
+    if (!cleanText) return { ok: false, error: "Message cannot be empty." };
+    const staff = ctx.getStaffById(input.staffId);
+    if (!staff) return { ok: false, error: "Staff member not found." };
+    const linkedOrder = input.orderId ? ctx.state.orders.find((o) => o.id === input.orderId && o.tableId === table.id) : void 0;
+    if (!Array.isArray(ctx.state.guestMessages)) ctx.state.guestMessages = [];
+    const msg = {
+      id: `gmsg-${crypto4.randomUUID().slice(0, 8)}`,
+      tableId: table.id,
+      tableLabel: table.label,
+      sessionId: table.currentSessionId,
+      orderId: linkedOrder?.id || null,
+      orderNumber: linkedOrder?.orderNumber || null,
+      senderStaffId: staff.id,
+      senderName: staff.name,
+      senderRole: staff.role,
+      message: cleanText,
+      createdAt: Date.now(),
+      readByGuest: false,
+      readAt: null
+    };
+    ctx.state.guestMessages.unshift(msg);
+    if (ctx.state.guestMessages.length > 250) {
+      ctx.state.guestMessages = ctx.state.guestMessages.slice(0, 250);
+    }
+    ctx.schedulePersist();
+    return { ok: true, guestMessage: msg };
+  };
+  const markGuestMessagesRead = (tableId) => {
+    const table = ctx.state.tables.find((t) => t.id === tableId);
+    if (!table) return false;
+    if (!Array.isArray(ctx.state.guestMessages)) return true;
+    const now = Date.now();
+    let changed = false;
+    for (const m of ctx.state.guestMessages) {
+      if (m.tableId === table.id && m.sessionId === table.currentSessionId && !m.readByGuest) {
+        m.readByGuest = true;
+        m.readAt = now;
+        changed = true;
+      }
+    }
+    if (changed) ctx.schedulePersist();
+    return true;
+  };
   return {
     setKdsTargetMinutes,
     placeGuestOrder,
@@ -2299,7 +2351,9 @@ function createFloorOrderService(ctx) {
     transferOrMergeTable,
     createDirectOrder,
     updateOrderDelivery,
-    upsertRider
+    upsertRider,
+    sendGuestMessage,
+    markGuestMessagesRead
   };
 }
 
@@ -5724,6 +5778,7 @@ function createInitialState() {
     shiftClosings,
     customers,
     branches,
+    guestMessages: [],
     nextOrderSeq: 135,
     nextReceiptSeq: 2485,
     nextTokenSeq: 203
@@ -6283,6 +6338,10 @@ function migrateParsedState(parsed, persistLocal = true) {
     parsed.customers = seed.customers;
     migrated = true;
   }
+  if (!Array.isArray(parsed.guestMessages)) {
+    parsed.guestMessages = [];
+    migrated = true;
+  }
   if (typeof parsed.settings.gstPct !== "number") {
     parsed.settings.gstPct = 5;
     migrated = true;
@@ -6400,6 +6459,8 @@ var RestaurantStore = class {
     this.createDirectOrder = (...a) => this.floorOrder.createDirectOrder(...a);
     this.updateOrderDelivery = (...a) => this.floorOrder.updateOrderDelivery(...a);
     this.upsertRider = (...a) => this.floorOrder.upsertRider(...a);
+    this.sendGuestMessage = (...a) => this.floorOrder.sendGuestMessage(...a);
+    this.markGuestMessagesRead = (tableId) => this.floorOrder.markGuestMessagesRead(tableId);
     // Inventory
     this.adjustInventory = (...a) => this.inventorySvc.adjustInventory(...a);
     this.upsertInventoryItem = (...a) => this.inventorySvc.upsertInventoryItem(...a);
@@ -7523,6 +7584,33 @@ function registerFloorKdsMenuRoutes(app2, broadcastState) {
     broadcastState("table:updated", { tableId: req.params.id });
     res.json({ ok: true, state: store.getScopedStateForStaff(req.staffId) });
   });
+  app2.post("/api/tables/:id/message", requireStaffPermission(), (req, res) => {
+    const canMsg = store.isPrimaryOwner(req.staffId) || store.hasPermission(req.staffId, "orders:accept") || store.hasPermission(req.staffId, "floor:manage") || store.hasPermission(req.staffId, "floor:view") || store.hasPermission(req.staffId, "kds:bump");
+    if (!canMsg) {
+      res.status(403).json({ error: "Role is not allowed to message guests." });
+      return;
+    }
+    const { message, orderId } = req.body || {};
+    const result = store.sendGuestMessage({
+      tableId: req.params.id,
+      orderId: typeof orderId === "string" ? orderId : null,
+      message: String(message || ""),
+      staffId: req.staffId
+    });
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    broadcastState("guest:message", {
+      tableId: req.params.id,
+      guestMessageId: result.guestMessage.id
+    });
+    res.json({
+      ok: true,
+      guestMessage: result.guestMessage,
+      state: store.getScopedStateForStaff(req.staffId)
+    });
+  });
   app2.post("/api/tables/transfer", requireStaffPermission("floor:manage"), (req, res) => {
     const { fromTableId, toTableId, mode } = req.body || {};
     const result = store.transferOrMergeTable({
@@ -7711,6 +7799,16 @@ function registerGuestRoutes(app2, broadcastState) {
     }
     broadcastState("waiter:guest_confirmed", { tableId, confirmed: result.confirmed });
     res.json({ ok: true, confirmed: result.confirmed, state: store.getGuestSafeState() });
+  });
+  app2.post("/api/guest/messages/read", (req, res) => {
+    const { tableId } = req.body || {};
+    const ok = store.markGuestMessagesRead(String(tableId || ""));
+    if (!ok) {
+      res.status(404).json({ error: "Table not found." });
+      return;
+    }
+    broadcastState("guest:message_read", { tableId });
+    res.json({ ok: true, state: store.getGuestSafeState() });
   });
   app2.post("/api/guest/waiter-review", (req, res) => {
     const { tableId, waiterId, rating, comment, suggestion } = req.body || {};

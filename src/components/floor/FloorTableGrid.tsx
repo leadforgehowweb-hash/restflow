@@ -1,12 +1,13 @@
 import React, { useMemo, useState } from 'react';
-import { Search, Smartphone } from 'lucide-react';
-import { Order, Permission, StaffMember, TableState } from '../../types/restaurant';
+import { MessageSquare, Search, Smartphone } from 'lucide-react';
+import { GuestMessage, Order, Permission, StaffMember, TableState } from '../../types/restaurant';
 import { ApiCallFn } from '../../types/api';
 
 interface FloorTableGridProps {
   tables: TableState[];
   orders: Order[];
   staff: StaffMember[];
+  guestMessages?: GuestMessage[];
   availableZones: string[];
   occupiedCount: number;
   currency: string;
@@ -23,6 +24,7 @@ export const FloorTableGrid: React.FC<FloorTableGridProps> = ({
   tables,
   orders,
   staff,
+  guestMessages = [],
   availableZones,
   occupiedCount,
   currency,
@@ -188,10 +190,14 @@ export const FloorTableGrid: React.FC<FloorTableGridProps> = ({
           );
           const runningTotal = tableOrders.reduce((s, o) => s + o.total, 0);
 
+          const sessionMsgCount = guestMessages.filter(
+            (m) => m.tableId === table.id && m.sessionId === table.currentSessionId
+          ).length;
+
           const statusText = table.waiterCall.active
             ? 'Needs help'
             : table.status === 'waiting_order'
-            ? 'Order pending'
+            ? 'Mobile Order'
             : table.status === 'occupied'
             ? 'Occupied'
             : 'Free';
@@ -199,7 +205,7 @@ export const FloorTableGrid: React.FC<FloorTableGridProps> = ({
           const statusTextColor = table.waiterCall.active
             ? 'text-red-700'
             : table.status === 'waiting_order'
-            ? 'text-amber-700'
+            ? 'text-blue-700 font-bold'
             : table.status === 'occupied'
             ? 'text-gray-800'
             : 'text-emerald-700';
@@ -207,7 +213,7 @@ export const FloorTableGrid: React.FC<FloorTableGridProps> = ({
           const cardSurface = table.waiterCall.active
             ? 'border-red-300 bg-red-50/40'
             : table.status === 'waiting_order'
-            ? 'border-amber-300 bg-amber-50/30'
+            ? 'border-2 border-blue-500 bg-blue-50/80 shadow-xs'
             : table.status === 'occupied'
             ? 'border-gray-200 bg-white'
             : 'border-gray-200 bg-gray-50/40';
@@ -222,14 +228,26 @@ export const FloorTableGrid: React.FC<FloorTableGridProps> = ({
                   onClick={() => onSelectTable(table.id)}
                   className="text-left group focus:outline-none"
                 >
-                  <div className="flex items-center gap-2">
-                    <span className="text-base font-bold text-gray-900 group-hover:text-[#8B1E3F]">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-base font-bold text-gray-900 group-hover:text-blue-700">
                       {table.id}
                     </span>
                     <span className="text-xs text-gray-400">·</span>
-                    <span className={`text-xs font-semibold ${statusTextColor}`}>
-                      {statusText}
+                    <span className={`text-xs font-semibold inline-flex items-center gap-1 ${statusTextColor}`}>
+                      {table.status === 'waiting_order' && !table.waiterCall.active && (
+                        <Smartphone className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                      )}
+                      <span>{statusText}</span>
                     </span>
+                    {sessionMsgCount > 0 && (
+                      <span
+                        className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-600 text-white"
+                        title={`${sessionMsgCount} message(s) sent`}
+                      >
+                        <MessageSquare className="w-2.5 h-2.5" />
+                        <span>{sessionMsgCount}</span>
+                      </span>
+                    )}
                   </div>
                   <div className="text-xs text-gray-500 mt-0.5">
                     {table.zone} · {table.seats} seats
