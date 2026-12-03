@@ -205,6 +205,7 @@ export function createFinanceCrmService(ctx: StoreContext) {
     table.rewards.points += Math.max(50, Math.round(netSubtotal / 20));
     table.status = 'free';
     table.seatedAt = null;
+    table.vacatedAt = Date.now();
     table.guestCount = 0;
     table.guestGroupLabel = 'Available';
     table.waiterCall = { active: false, reason: '', requestedAt: null, arrived: false, arrivedAt: null };

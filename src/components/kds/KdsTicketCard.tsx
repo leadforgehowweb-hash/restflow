@@ -55,7 +55,10 @@ export const KdsTicketCard: React.FC<KdsTicketCardProps> = ({
   const tableInfo = tableLookup[order.tableId];
   const zoneName = tableInfo?.zone || 'Main Hall';
   const zoneUrdu = URDU_ZONES[zoneName] || zoneName;
-  const waiterName = tableInfo?.waiterId ? staffById[tableInfo.waiterId]?.name : null;
+  const resolvedWaiterId = order.waiterId || tableInfo?.waiterId || null;
+  const waiterObj = resolvedWaiterId ? staffById[resolvedWaiterId] : undefined;
+  const waiterName = waiterObj?.name || order.waiterName || null;
+  const waiterCode = waiterObj?.employeeCode || order.waiterEmployeeCode || null;
   const completedItemsCount = visibleItems.filter((i) => i.status === 'ready').length;
 
   const chefGroupsMap: Record<
@@ -176,7 +179,27 @@ export const KdsTicketCard: React.FC<KdsTicketCardProps> = ({
               </div>
               <div className="text-xs sm:text-sm font-bold mt-1 opacity-95 truncate">
                 {zoneName} · {zoneUrdu}
-                {waiterName ? ` · Waiter: ${waiterName}` : ''}
+              </div>
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-extrabold ${
+                    allVisibleReady
+                      ? 'bg-white text-emerald-900 shadow-xs'
+                      : waiterName
+                      ? 'bg-black/25 text-white'
+                      : 'bg-amber-300 text-slate-950'
+                  }`}
+                >
+                  <span>
+                    {allVisibleReady
+                      ? `READY FOR WAITER: ${waiterName || 'Pickup Pool'}${
+                          waiterCode ? ` (${waiterCode})` : ''
+                        } · ٹیبل پر لے جائیں`
+                      : waiterName
+                      ? `Waiter: ${waiterName}${waiterCode ? ` (${waiterCode})` : ''}`
+                      : 'Waiter: Unassigned (Open Pool)'}
+                  </span>
+                </span>
               </div>
             </div>
 
@@ -376,7 +399,7 @@ export const KdsTicketCard: React.FC<KdsTicketCardProps> = ({
           <Check className="w-5 h-5 shrink-0" />
           <span>
             {allVisibleReady
-              ? 'Mark Served · ویٹر کو دیں ✓'
+              ? `Ready for ${waiterName || 'Waiter'} · Mark Served ✓`
               : forcedStation
               ? `Complete ${forcedStation} · تیار کریں`
               : 'All Ready / Next Step · اگلا مرحلہ'}

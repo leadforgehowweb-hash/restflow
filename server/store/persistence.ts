@@ -140,6 +140,10 @@ export function migrateParsedState(
           if (t.guestCheckInRequest === undefined) {
             t.guestCheckInRequest = null;
           }
+          if (t.vacatedAt === undefined) {
+            t.vacatedAt = t.status === 'free' ? Date.now() : null;
+            migrated = true;
+          }
         }
         if (parsed.settings && (!parsed.settings.brandName || parsed.settings.brandName === 'WebSoln Labs')) {
           parsed.settings.brandName = 'Howweb Labs';

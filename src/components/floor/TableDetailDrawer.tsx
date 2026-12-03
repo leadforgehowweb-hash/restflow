@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   ArrowRightLeft,
+  BellRing,
   Check,
   Clock,
   ExternalLink,
@@ -11,6 +12,7 @@ import {
   Receipt,
   RefreshCw,
   ShieldCheck,
+  Smartphone,
   Unlock,
   UserCheck,
   Users,
@@ -94,6 +96,11 @@ export const TableDetailDrawer: React.FC<TableDetailDrawerProps> = ({
     [orders, selectedTable]
   );
 
+  const selectedTablePendingOrders = useMemo(
+    () => selectedTableOrders.filter((o) => o.status === 'pending_staff'),
+    [selectedTableOrders]
+  );
+
   const selectedTableBill = useMemo(
     () => selectedTableOrders.reduce((sum, o) => sum + o.total, 0),
     [selectedTableOrders]
@@ -138,6 +145,161 @@ export const TableDetailDrawer: React.FC<TableDetailDrawerProps> = ({
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {/* Table Occupancy & Timing Status */}
+        <div
+          className={`rounded-xl p-3.5 border-2 flex items-center justify-between gap-3 ${
+            selectedTable.status === 'free'
+              ? 'bg-emerald-50 border-emerald-400 text-emerald-950'
+              : 'bg-rose-50 border-rose-400 text-rose-950'
+          }`}
+        >
+          <div className="space-y-0.5">
+            <div className="flex items-center gap-2">
+              <span
+                className={`text-[11px] font-extrabold px-2 py-0.5 rounded-md ${
+                  selectedTable.status === 'free'
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-[#8B1E3F] text-white'
+                }`}
+              >
+                {selectedTable.status === 'free' ? 'KHALI · خالی' : 'FULL · پُر'}
+              </span>
+              <span className="text-xs font-bold">
+                {selectedTable.status === 'free'
+                  ? 'Table is Free'
+                  : `${selectedTable.guestGroupLabel} (${selectedTable.guestCount} guests)`}
+              </span>
+            </div>
+            <div className="text-[11px] opacity-85 flex items-center gap-1.5">
+              <Clock className="w-3 h-3 shrink-0" />
+              {selectedTable.status === 'free' ? (
+                <span>
+                  Khali since:{' '}
+                  {selectedTable.vacatedAt
+                    ? new Date(selectedTable.vacatedAt).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })
+                    : 'Ready'}
+                </span>
+              ) : (
+                <span>
+                  Full since:{' '}
+                  {selectedTable.seatedAt
+                    ? new Date(selectedTable.seatedAt).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })
+                    : 'Active'}
+                </span>
+              )}
+            </div>
+          </div>
+          <div className="text-right shrink-0">
+            <div className="text-[10px] uppercase tracking-wide opacity-75">
+              {selectedTable.status === 'free' ? 'Empty Duration' : 'Seated Duration'}
+            </div>
+            <div className="text-base font-extrabold font-mono tabular-nums">
+              {selectedTable.status === 'free'
+                ? formatTimer(selectedTable.vacatedAt ?? null)
+                : formatTimer(selectedTable.seatedAt)}
+            </div>
+          </div>
+        </div>
+
+        {/* Active Waiter Call inside Drawer */}
+        {selectedTable.waiterCall.active && (
+          <div className="p-3.5 rounded-xl border-2 border-red-400 bg-red-50 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-extrabold text-red-900">
+                <BellRing className="w-4 h-4 text-red-600 shrink-0" />
+                <span>Waiter Call Active: {selectedTable.waiterCall.reason}</span>
+              </div>
+              <span className="font-mono text-[11px] font-bold text-red-700">
+                {formatTimer(selectedTable.waiterCall.requestedAt)}
+              </span>
+            </div>
+            <button
+              type="button"
+              disabled={!hasPermission('floor:manage')}
+              onClick={() =>
+                apiCall(
+                  `/api/tables/${selectedTable.id}/arrived`,
+                  'POST',
+                  {},
+                  `Marked waiter arrived at ${selectedTable.label}.`
+                )
+              }
+              className="w-full py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold disabled:opacity-40"
+            >
+              Mark Waiter Arrived
+            </button>
+          </div>
+        )}
+
+        {/* Pending Mobile Orders inside Drawer */}
+        {selectedTablePendingOrders.length > 0 && (
+          <div className="space-y-2.5">
+            {selectedTablePendingOrders.map((ord) => (
+              <div
+                key={`drawer-pend-${ord.id}`}
+                className="rounded-xl border-2 border-blue-500 bg-blue-50/85 overflow-hidden"
+              >
+                <div className="px-3.5 py-2 bg-blue-600 text-white flex items-center justify-between text-xs font-extrabold">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Smartphone className="w-3.5 h-3.5" />
+                    <span>Pending Mobile Order {ord.orderNumber}</span>
+                  </span>
+                  <span className="font-mono">
+                    {currency}
+                    {ord.total}
+                  </span>
+                </div>
+                <div className="p-3 space-y-2">
+                  <div className="text-xs text-gray-800 space-y-0.5">
+                    {ord.items.map((it) => (
+                      <div key={it.id} className="flex justify-between">
+                        <span className="font-medium">
+                          {it.name} ({it.size}) ×{it.qty}
+                        </span>
+                        <span className="text-blue-700 font-semibold">{it.station}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={!hasPermission('orders:accept')}
+                      onClick={() =>
+                        apiCall(
+                          `/api/orders/${ord.id}/accept`,
+                          'POST',
+                          {},
+                          `${ord.orderNumber} sent to Kitchen Display.`
+                        )
+                      }
+                      className="flex-1 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-40"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Accept &amp; Kitchen</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!hasPermission('orders:accept')}
+                      onClick={() =>
+                        apiCall(`/api/orders/${ord.id}/reject`, 'POST', {}, 'Order declined.')
+                      }
+                      className="px-3 py-2 rounded-lg border border-gray-200 bg-white hover:bg-red-50 hover:text-red-700 text-xs font-semibold text-gray-600 disabled:opacity-40"
+                    >
+                      Decline
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
 
         <div className="border border-gray-200 rounded-xl p-4 flex items-center gap-4 bg-[#FAFAFB]">
           <QrCodeSvg

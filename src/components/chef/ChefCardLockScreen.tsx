@@ -1,5 +1,5 @@
 import React from 'react';
-import { Camera, Lock, ScanLine } from 'lucide-react';
+import { Camera, CheckCircle2, Lock, ScanLine, ShieldCheck } from 'lucide-react';
 import { AttendanceRecord, StaffMember } from '../../types/restaurant';
 
 interface ChefCardLockScreenProps {
@@ -13,6 +13,9 @@ interface ChefCardLockScreenProps {
   stopCamera: () => void;
   startCardCameraScan: () => void;
   handleCardScan: (rawCode: string, mode?: 'in' | 'out') => void;
+  isHardwareBound?: boolean;
+  busyHazri?: boolean;
+  onSelfHazriIn?: () => void;
 }
 
 export const ChefCardLockScreen: React.FC<ChefCardLockScreenProps> = ({
@@ -26,6 +29,9 @@ export const ChefCardLockScreen: React.FC<ChefCardLockScreenProps> = ({
   stopCamera,
   startCardCameraScan,
   handleCardScan,
+  isHardwareBound = false,
+  busyHazri = false,
+  onSelfHazriIn,
 }) => {
   return (
     <div className="bg-white border-2 border-amber-300 rounded-2xl p-6 sm:p-8 space-y-5 text-center max-w-2xl mx-auto">
@@ -34,23 +40,46 @@ export const ChefCardLockScreen: React.FC<ChefCardLockScreenProps> = ({
       </div>
 
       <div className="space-y-2">
-        <div className="inline-block px-3 py-1 rounded-lg bg-amber-100 text-amber-900 text-xs font-bold">
-          {latestAttendanceToday?.status === 'leave'
-            ? 'ON LEAVE TODAY · آج چھٹی درج ہے'
-            : latestAttendanceToday?.checkOutAt
-            ? 'SHIFT COMPLETED (OUT) · آپ کی چھٹی لگ چکی ہے'
-            : 'CARD SCAN REQUIRED · پہلے ڈیوٹی کارڈ اسکین کریں'}
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <div className="inline-block px-3 py-1 rounded-lg bg-amber-100 text-amber-900 text-xs font-bold">
+            {latestAttendanceToday?.status === 'leave'
+              ? 'ON LEAVE TODAY · آج چھٹی درج ہے'
+              : latestAttendanceToday?.checkOutAt
+              ? 'SHIFT COMPLETED (OUT) · آپ کی چھٹی لگ چکی ہے'
+              : 'HAZRI REQUIRED · آج کی حاضری لگائیں'}
+          </div>
+          {isHardwareBound && (
+            <div className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-emerald-100 text-emerald-900 text-xs font-extrabold border border-emerald-300">
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>Hardware Verified · آپ کا رجسٹرڈ موبائل</span>
+            </div>
+          )}
         </div>
         <h3 className="text-lg font-extrabold text-gray-900">
           {selectedChef.name} — Chef Mobile App Locked Hai
         </h3>
         <p className="text-xs sm:text-sm text-gray-600 max-w-md mx-auto">
-          Apna Staff ID Card ({selectedChef.employeeCode || selectedChef.id}) camera se scan karein ya neeche card code darj kar ke duty start karein — tabhi mobile app active hogi aur orders nazar ayenge.
+          Apna ID Card ({selectedChef.employeeCode || selectedChef.id}) scan karein ya hardware-locked 1-Tap Hazri button dabakar duty start karein.
         </p>
       </div>
 
-      {/* Direct Card Scan Controls */}
+      {/* 1-Tap Hardware Verified Hazri IN + Card Scan Controls */}
       <div className="bg-gray-50 border border-gray-200 rounded-2xl p-4 space-y-3 text-left max-w-md mx-auto">
+        {onSelfHazriIn && (
+          <button
+            type="button"
+            disabled={busyHazri}
+            onClick={onSelfHazriIn}
+            className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-xs disabled:opacity-50"
+          >
+            <CheckCircle2 className="w-4 h-4" />
+            <span>
+              {busyHazri
+                ? 'Marking Hazri...'
+                : '1-Tap Daily Hazri (Duty IN) · آج کی حاضری لگائیں'}
+            </span>
+          </button>
+        )}
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"

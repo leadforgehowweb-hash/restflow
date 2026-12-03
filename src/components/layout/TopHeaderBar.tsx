@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Bell,
@@ -46,6 +46,12 @@ interface TopHeaderBarProps {
   markNotificationRead: (id: string) => void;
   markAllNotificationsRead: () => void;
   clearNotifications: () => void;
+  onOpenAlertTarget: (target: {
+    kind?: AppNotification['kind'];
+    tableId?: string;
+    orderId?: string;
+    notifId?: string;
+  }) => void;
 }
 
 export const TopHeaderBar: React.FC<TopHeaderBarProps> = ({
@@ -68,11 +74,34 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = ({
   toggleSound,
   browserNotifPermission,
   requestBrowserNotifPermission,
-  markNotificationRead,
+  markNotificationRead: _markNotificationRead,
   markAllNotificationsRead,
   clearNotifications,
+  onOpenAlertTarget,
 }) => {
   const [notifInboxOpen, setNotifInboxOpen] = useState(false);
+  const notifContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!notifInboxOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (
+        notifContainerRef.current &&
+        !notifContainerRef.current.contains(e.target as Node)
+      ) {
+        setNotifInboxOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setNotifInboxOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [notifInboxOpen]);
 
   const livePendingOrders = state.orders.filter((o) => o.status === 'pending_staff');
   const liveWaiterCalls = state.tables.filter((t) => t.waiterCall.active);
@@ -118,7 +147,7 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = ({
         </button>
 
         {/* Live Orders & Waiter Notification Bell */}
-        <div className="relative">
+        <div className="relative" ref={notifContainerRef}>
           <button
             type="button"
             onClick={() => {
@@ -215,9 +244,18 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = ({
               <div className="max-h-80 overflow-y-auto divide-y divide-gray-100">
                 {/* Active Waiting Mobile Orders Summary */}
                 {livePendingOrders.map((ord) => (
-                  <div
+                  <button
                     key={`live-${ord.id}`}
-                    className="px-4 py-2.5 bg-blue-50/70 flex items-start justify-between gap-2"
+                    type="button"
+                    onClick={() => {
+                      onOpenAlertTarget({
+                        kind: 'mobile_order',
+                        tableId: ord.tableId,
+                        orderId: ord.id,
+                      });
+                      setNotifInboxOpen(false);
+                    }}
+                    className="w-full text-left px-4 py-2.5 bg-blue-50/75 hover:bg-blue-100/80 flex items-start justify-between gap-2 transition-colors cursor-pointer"
                   >
                     <div className="min-w-0">
                       <div className="text-xs font-extrabold text-blue-900 flex items-center gap-1.5">
@@ -231,24 +269,56 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = ({
                         {ord.total.toLocaleString()}
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveNav('floor');
-                        setNotifInboxOpen(false);
-                      }}
-                      className="px-2 py-1 rounded bg-blue-600 text-white text-[11px] font-bold shrink-0 hover:bg-blue-700"
-                    >
+                    <span className="px-2 py-1 rounded bg-blue-600 text-white text-[11px] font-bold shrink-0">
                       Open
-                    </button>
-                  </div>
+                    </span>
+                  </button>
+                ))}
+
+                {/* Active Waiter Calls Summary */}
+                {liveWaiterCalls.map((tbl) => (
+                  <button
+                    key={`call-${tbl.id}`}
+                    type="button"
+                    onClick={() => {
+                      onOpenAlertTarget({
+                        kind: 'waiter_call',
+                        tableId: tbl.id,
+                      });
+                      setNotifInboxOpen(false);
+                    }}
+                    className="w-full text-left px-4 py-2.5 bg-red-50/80 hover:bg-red-100/80 flex items-start justify-between gap-2 transition-colors cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold text-red-900 flex items-center gap-1.5">
+                        <BellRing className="w-3.5 h-3.5 text-red-600 shrink-0" />
+                        <span className="truncate">
+                          Waiter Call · {tbl.label} ({tbl.zone})
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-red-700 truncate">
+                        {tbl.waiterCall.reason || 'Guest requested waiter'}
+                      </div>
+                    </div>
+                    <span className="px-2 py-1 rounded bg-red-600 text-white text-[11px] font-bold shrink-0">
+                      Open
+                    </span>
+                  </button>
                 ))}
 
                 {/* Active Table QR Unlock Requests */}
                 {liveCheckIns.map((tbl) => (
-                  <div
+                  <button
                     key={`checkin-${tbl.id}`}
-                    className="px-4 py-2.5 bg-amber-50/80 flex items-start justify-between gap-2"
+                    type="button"
+                    onClick={() => {
+                      onOpenAlertTarget({
+                        kind: 'table_checkin',
+                        tableId: tbl.id,
+                      });
+                      setNotifInboxOpen(false);
+                    }}
+                    className="w-full text-left px-4 py-2.5 bg-amber-50/85 hover:bg-amber-100/85 flex items-start justify-between gap-2 transition-colors cursor-pointer"
                   >
                     <div className="min-w-0">
                       <div className="text-xs font-extrabold text-amber-950 flex items-center gap-1.5">
@@ -261,17 +331,10 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = ({
                         {tbl.zone} · Tap Open to Approve or Decline
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveNav('floor');
-                        setNotifInboxOpen(false);
-                      }}
-                      className="px-2 py-1 rounded bg-amber-600 text-white text-[11px] font-bold shrink-0 hover:bg-amber-700"
-                    >
+                    <span className="px-2 py-1 rounded bg-amber-600 text-white text-[11px] font-bold shrink-0">
                       Open
-                    </button>
-                  </div>
+                    </span>
+                  </button>
                 ))}
 
                 {notifications.length === 0 &&
@@ -287,12 +350,15 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = ({
                       key={n.id}
                       type="button"
                       onClick={() => {
-                        markNotificationRead(n.id);
-                        if (n.kind === 'order_ready') setActiveNav('kds');
-                        else setActiveNav('floor');
+                        onOpenAlertTarget({
+                          kind: n.kind,
+                          tableId: n.tableId,
+                          orderId: n.orderId,
+                          notifId: n.id,
+                        });
                         setNotifInboxOpen(false);
                       }}
-                      className={`w-full text-left px-4 py-2.5 flex items-start gap-2.5 transition-colors hover:bg-gray-50 ${
+                      className={`w-full text-left px-4 py-2.5 flex items-start gap-2.5 transition-colors hover:bg-gray-50 cursor-pointer ${
                         !n.read ? 'bg-blue-50/40' : 'bg-white'
                       }`}
                     >

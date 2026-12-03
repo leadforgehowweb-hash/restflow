@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { KeyRound, Lock, MessageSquare, Search, ShieldCheck, Smartphone } from 'lucide-react';
+import { Clock, KeyRound, Lock, MessageSquare, Search, ShieldCheck, Smartphone } from 'lucide-react';
 import { GuestMessage, Order, Permission, StaffMember, TableState } from '../../types/restaurant';
 import { ApiCallFn } from '../../types/api';
 
@@ -38,15 +38,23 @@ export const FloorTableGrid: React.FC<FloorTableGridProps> = ({
 }) => {
   const [zoneFilter, setZoneFilter] = useState<string>('All');
   const [tableSearch, setTableSearch] = useState('');
-  const [activeOnly, setActiveOnly] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<'all' | 'free' | 'occupied'>('all');
   const [floorPage, setFloorPage] = useState(1);
   const [showAllFloor, setShowAllFloor] = useState(false);
+
+  const freeCount = Math.max(0, tables.length - occupiedCount);
+
+  const formatClockTime = (ms?: number | null) => {
+    if (!ms) return '--:--';
+    return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  };
 
   const filteredTables = useMemo(() => {
     const q = tableSearch.trim().toLowerCase();
     return tables.filter((t) => {
       if (zoneFilter !== 'All' && t.zone !== zoneFilter) return false;
-      if (activeOnly && t.status === 'free' && !t.waiterCall.active) return false;
+      if (statusFilter === 'free' && t.status !== 'free') return false;
+      if (statusFilter === 'occupied' && t.status === 'free' && !t.waiterCall.active) return false;
       if (!q) return true;
       return (
         t.id.toLowerCase().includes(q) ||
@@ -56,7 +64,7 @@ export const FloorTableGrid: React.FC<FloorTableGridProps> = ({
         t.guestGroupLabel.toLowerCase().includes(q)
       );
     });
-  }, [tables, zoneFilter, activeOnly, tableSearch]);
+  }, [tables, zoneFilter, statusFilter, tableSearch]);
 
   const totalFloorPages = Math.max(1, Math.ceil(filteredTables.length / FLOOR_PAGE_SIZE));
   const safeFloorPage = Math.min(floorPage, totalFloorPages);
@@ -91,20 +99,52 @@ export const FloorTableGrid: React.FC<FloorTableGridProps> = ({
                 className="pl-8 pr-3 py-1.5 rounded-lg border border-gray-200 text-xs w-44"
               />
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setActiveOnly((v) => !v);
-                setFloorPage(1);
-              }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
-                activeOnly
-                  ? 'bg-[#8B1E3F] text-white border-[#8B1E3F]'
-                  : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'
-              }`}
-            >
-              Active Only ({occupiedCount})
-            </button>
+            <div className="inline-flex rounded-lg border border-gray-200 bg-gray-100 p-0.5 text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => {
+                  setStatusFilter('all');
+                  setFloorPage(1);
+                }}
+                className={`px-2.5 py-1 rounded-md transition-colors ${
+                  statusFilter === 'all'
+                    ? 'bg-white text-gray-900 shadow-xs'
+                    : 'text-gray-600 hover:text-gray-900'
+                }`}
+              >
+                All ({tables.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setStatusFilter('free');
+                  setFloorPage(1);
+                }}
+                className={`px-2.5 py-1 rounded-md inline-flex items-center gap-1.5 transition-colors ${
+                  statusFilter === 'free'
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'text-emerald-800 hover:bg-emerald-50'
+                }`}
+              >
+                <span className={`w-2 h-2 rounded-full ${statusFilter === 'free' ? 'bg-white' : 'bg-emerald-500'}`} />
+                <span>Khali ({freeCount})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setStatusFilter('occupied');
+                  setFloorPage(1);
+                }}
+                className={`px-2.5 py-1 rounded-md inline-flex items-center gap-1.5 transition-colors ${
+                  statusFilter === 'occupied'
+                    ? 'bg-[#8B1E3F] text-white shadow-xs'
+                    : 'text-[#8B1E3F] hover:bg-rose-50'
+                }`}
+              >
+                <span className={`w-2 h-2 rounded-full ${statusFilter === 'occupied' ? 'bg-white' : 'bg-[#8B1E3F]'}`} />
+                <span>Full ({occupiedCount})</span>
+              </button>
+            </div>
             {hasPermission('menu:edit') && (
               <button
                 type="button"
@@ -130,6 +170,30 @@ export const FloorTableGrid: React.FC<FloorTableGridProps> = ({
               </button>
             )}
           </div>
+        </div>
+
+        {/* Color Status Legend */}
+        <div className="flex flex-wrap items-center gap-3 px-3 py-2 rounded-lg bg-gray-50 border border-gray-200 text-[11px] font-semibold text-gray-700">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-3 h-3 rounded bg-emerald-500 border border-emerald-700" />
+            <span>Khali / Free (خالی)</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-3 h-3 rounded bg-[#8B1E3F] border border-rose-900" />
+            <span>Full / Seated (پُر)</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-3 h-3 rounded bg-blue-600 border border-blue-800" />
+            <span>Mobile Order</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-3 h-3 rounded bg-amber-500 border border-amber-700" />
+            <span>QR Unlock Req</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-3 h-3 rounded bg-red-600 border border-red-800" />
+            <span>Waiter Call</span>
+          </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-1 p-1 bg-gray-100 rounded-lg">
@@ -229,33 +293,33 @@ export const FloorTableGrid: React.FC<FloorTableGridProps> = ({
             : table.status === 'waiting_order'
             ? 'Mobile Order'
             : table.status === 'occupied'
-            ? 'Occupied'
-            : 'Free';
+            ? 'FULL · پُر'
+            : 'KHALI · خالی';
 
-          const statusTextColor = table.waiterCall.active
-            ? 'text-red-700'
+          const statusBadgeClass = table.waiterCall.active
+            ? 'bg-red-600 text-white'
             : hasPendingUnlock
-            ? 'text-amber-700 font-bold'
+            ? 'bg-amber-600 text-white'
             : table.status === 'waiting_order'
-            ? 'text-blue-700 font-bold'
+            ? 'bg-blue-600 text-white'
             : table.status === 'occupied'
-            ? 'text-gray-800'
-            : 'text-emerald-700';
+            ? 'bg-[#8B1E3F] text-white'
+            : 'bg-emerald-600 text-white';
 
           const cardSurface = table.waiterCall.active
-            ? 'border-red-300 bg-red-50/40'
+            ? 'border-2 border-red-600 bg-red-100/80 shadow-xs'
             : hasPendingUnlock
-            ? 'border-2 border-amber-400 bg-amber-50/70 shadow-xs'
+            ? 'border-2 border-amber-400 bg-amber-50/90 shadow-xs'
             : table.status === 'waiting_order'
-            ? 'border-2 border-blue-500 bg-blue-50/80 shadow-xs'
+            ? 'border-2 border-blue-500 bg-blue-50/90 shadow-xs'
             : table.status === 'occupied'
-            ? 'border-gray-200 bg-white'
-            : 'border-gray-200 bg-gray-50/40';
+            ? 'border-2 border-rose-400 bg-rose-50/85 shadow-xs'
+            : 'border-2 border-emerald-400 bg-emerald-50/80';
 
           return (
             <div
               key={table.id}
-              className={`border rounded-xl p-4 flex flex-col justify-between gap-3 transition-colors ${cardSurface}`}
+              className={`rounded-xl p-4 flex flex-col justify-between gap-3 transition-colors ${cardSurface}`}
             >
               <div className="flex items-start justify-between gap-2">
                 <button
@@ -263,22 +327,23 @@ export const FloorTableGrid: React.FC<FloorTableGridProps> = ({
                   className="text-left group focus:outline-none"
                 >
                   <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="text-base font-bold text-gray-900 group-hover:text-blue-700">
+                    <span className="text-base font-extrabold text-gray-900 group-hover:text-blue-700">
                       {table.id}
                     </span>
-                    <span className="text-xs text-gray-400">·</span>
-                    <span className={`text-xs font-semibold inline-flex items-center gap-1 ${statusTextColor}`}>
+                    <span
+                      className={`text-[10px] font-extrabold px-2 py-0.5 rounded-md inline-flex items-center gap-1 ${statusBadgeClass}`}
+                    >
                       {table.status === 'waiting_order' && !table.waiterCall.active && (
-                        <Smartphone className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                        <Smartphone className="w-3 h-3 shrink-0" />
                       )}
                       {hasPendingUnlock && !table.waiterCall.active && (
-                        <KeyRound className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                        <KeyRound className="w-3 h-3 shrink-0" />
                       )}
                       <span>{statusText}</span>
                     </span>
                     {table.guestAccessLocked && (
                       <span
-                        className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-red-600 text-white"
+                        className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-red-700 text-white"
                         title="Guest QR paused/locked by staff"
                       >
                         <Lock className="w-2.5 h-2.5" />
@@ -295,7 +360,7 @@ export const FloorTableGrid: React.FC<FloorTableGridProps> = ({
                       </span>
                     )}
                   </div>
-                  <div className="text-xs text-gray-500 mt-0.5">
+                  <div className="text-xs text-gray-600 font-medium mt-0.5">
                     {table.zone} · {table.seats} seats
                   </div>
                 </button>
@@ -303,56 +368,68 @@ export const FloorTableGrid: React.FC<FloorTableGridProps> = ({
                 <button
                   onClick={() => onOpenGuestTable(table.id)}
                   title={`Open Guest Phone View for ${table.label}`}
-                  className="p-2 rounded-lg border border-gray-200 bg-white hover:border-[#8B1E3F] hover:text-[#8B1E3F] text-gray-600 transition-colors"
+                  className="p-2 rounded-lg border border-gray-200 bg-white hover:border-[#8B1E3F] hover:text-[#8B1E3F] text-gray-600 transition-colors shrink-0"
                   aria-label={`Launch guest view for ${table.label}`}
                 >
                   <Smartphone className="w-4 h-4" />
                 </button>
               </div>
 
-              <div className="text-xs space-y-1">
+              <div className="text-xs space-y-1.5">
                 {table.waiterCall.active ? (
-                  <div className="text-red-800 font-medium">
+                  <div className="text-red-900 font-semibold">
                     {table.waiterCall.reason} ·{' '}
                     <span className="font-mono tabular-nums">
                       {formatTimer(table.waiterCall.requestedAt)}
                     </span>
                   </div>
                 ) : table.status !== 'free' ? (
-                  <div className="flex items-center justify-between text-gray-600">
-                    <span className="truncate pr-2">{table.guestGroupLabel}</span>
-                    <span className="font-mono tabular-nums font-semibold text-gray-900">
-                      {currency}
-                      {runningTotal}
+                  <>
+                    <div className="flex items-center justify-between text-gray-800">
+                      <span className="truncate pr-2 font-semibold">{table.guestGroupLabel}</span>
+                      <span className="font-mono tabular-nums font-extrabold text-[#8B1E3F]">
+                        {currency}
+                        {runningTotal}
+                      </span>
+                    </div>
+                    <div className="px-2 py-1 rounded-md bg-white/80 border border-rose-200 text-rose-950 flex items-center justify-between gap-1 text-[11px]">
+                      <span className="inline-flex items-center gap-1 font-medium truncate">
+                        <Clock className="w-3 h-3 text-[#8B1E3F] shrink-0" />
+                        <span>Full: {formatClockTime(table.seatedAt)}</span>
+                      </span>
+                      <span className="font-mono tabular-nums font-bold text-[#8B1E3F] shrink-0">
+                        {formatTimer(table.seatedAt)}
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <div className="px-2 py-1 rounded-md bg-white/85 border border-emerald-200 text-emerald-950 flex items-center justify-between gap-1 text-[11px]">
+                    <span className="inline-flex items-center gap-1 font-medium truncate">
+                      <Clock className="w-3 h-3 text-emerald-700 shrink-0" />
+                      <span>Khali: {formatClockTime(table.vacatedAt)}</span>
+                    </span>
+                    <span className="font-mono tabular-nums font-bold text-emerald-700 shrink-0">
+                      {table.vacatedAt ? `${formatTimer(table.vacatedAt)} ago` : 'Ready'}
                     </span>
                   </div>
-                ) : (
-                  <div className="text-gray-400">QR Live · Ready for guests</div>
                 )}
 
-                <div className="text-gray-500 flex items-center justify-between gap-2">
+                <div className="text-gray-600 flex items-center justify-between gap-2">
                   <span className="truncate">
                     {waiter ? `Waiter: ${waiter.name.split(' ')[0]}` : 'Unassigned'}
                   </span>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {table.tablePin && (
-                      <span
-                        className="font-mono text-[11px] font-bold px-1.5 py-0.5 rounded bg-gray-100 text-gray-800 border border-gray-200"
-                        title="4-digit Table Code for seated guests"
-                      >
-                        PIN {table.tablePin}
-                      </span>
-                    )}
-                    {table.seatedAt && (
-                      <span className="font-mono tabular-nums text-[11px]">
-                        {formatTimer(table.seatedAt)}
-                      </span>
-                    )}
-                  </div>
+                  {table.tablePin && (
+                    <span
+                      className="font-mono text-[11px] font-bold px-1.5 py-0.5 rounded bg-white text-gray-800 border border-gray-200 shrink-0"
+                      title="4-digit Table Code for seated guests"
+                    >
+                      PIN {table.tablePin}
+                    </span>
+                  )}
                 </div>
               </div>
 
-              <div className="pt-2 border-t border-gray-100 flex items-center justify-between gap-2">
+              <div className="pt-2 border-t border-black/10 flex items-center justify-between gap-2">
                 {table.waiterCall.active && hasPermission('floor:manage') ? (
                   <button
                     onClick={() =>

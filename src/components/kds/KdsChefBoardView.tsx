@@ -1,6 +1,6 @@
 import React from 'react';
-import { CheckCircle2, ChefHat, Clock, Flame } from 'lucide-react';
-import { OrderItem } from '../../types/restaurant';
+import { CheckCircle2, ChefHat, Clock, Flame, UserCheck } from 'lucide-react';
+import { OrderItem, StaffMember } from '../../types/restaurant';
 import { URDU_DISHES } from '../../utils/urduGuestCopy';
 import { ChefLaneItem, ChefWorkloadBucket, KdsDishMeta } from './kdsHelpers';
 import { KdsDishPhoto } from './KdsDishPhoto';
@@ -10,6 +10,8 @@ interface KdsChefBoardViewProps {
   isDark: boolean;
   canBump: boolean;
   menuLookup: Record<string, KdsDishMeta>;
+  tableLookup?: Record<string, { zone: string; label: string; waiterId: string | null }>;
+  staffById?: Record<string, StaffMember>;
   onAdvanceItem: (
     orderId: string,
     item: OrderItem,
@@ -23,6 +25,8 @@ export const KdsChefBoardView: React.FC<KdsChefBoardViewProps> = ({
   isDark,
   canBump,
   menuLookup,
+  tableLookup = {},
+  staffById = {},
   onAdvanceItem,
 }) => {
   return (
@@ -47,6 +51,9 @@ export const KdsChefBoardView: React.FC<KdsChefBoardViewProps> = ({
           const urDish = URDU_DISHES[item.menuItemId];
           const dishMeta = menuLookup[item.menuItemId];
           const isPreMade = (item.prepMode || dishMeta?.prepMode) === 'pre_made';
+          const waiterId = order.waiterId || tableLookup[order.tableId]?.waiterId || null;
+          const waiterObj = waiterId ? staffById[waiterId] : undefined;
+          const waiterName = waiterObj?.name || order.waiterName || null;
 
           const cardTone =
             bucketType === 'cooking'
@@ -67,7 +74,7 @@ export const KdsChefBoardView: React.FC<KdsChefBoardViewProps> = ({
               className={`rounded-xl border p-3 space-y-2.5 ${cardTone}`}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 min-w-0">
+                <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
                   <span
                     className={`font-mono font-black px-2 py-0.5 rounded text-xs shrink-0 ${
                       queueRank === 1
@@ -83,6 +90,28 @@ export const KdsChefBoardView: React.FC<KdsChefBoardViewProps> = ({
                     {order.tableLabel || order.tableId}
                   </span>
                   <span className="font-mono text-xs opacity-75">{order.orderNumber}</span>
+                  <span
+                    className={`inline-flex items-center gap-1 text-[10px] font-extrabold px-1.5 py-0.5 rounded ${
+                      bucketType === 'ready'
+                        ? 'bg-emerald-600 text-white'
+                        : waiterName
+                        ? isDark
+                          ? 'bg-slate-800 text-emerald-300'
+                          : 'bg-emerald-100 text-emerald-900'
+                        : isDark
+                        ? 'bg-slate-800 text-amber-300'
+                        : 'bg-amber-100 text-amber-900'
+                    }`}
+                  >
+                    <UserCheck className="w-3 h-3 shrink-0" />
+                    <span>
+                      {bucketType === 'ready'
+                        ? `Pickup: ${waiterName || 'Waiter Pool'}`
+                        : waiterName
+                        ? `Waiter: ${waiterName}`
+                        : 'Open Waiter'}
+                    </span>
+                  </span>
                 </div>
 
                 <div className="text-right font-mono tabular-nums text-xs font-bold shrink-0">

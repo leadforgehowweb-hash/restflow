@@ -24,6 +24,50 @@ export function registerFloorKdsMenuRoutes(app: Express, broadcastState: Broadca
     res.json({ ok: true, state: store.getScopedStateForStaff(req.staffId!) });
   });
 
+  app.post('/api/orders/:id/waiter-pickup', requireStaffPermission(), (req: AuthedRequest, res) => {
+    const canServe =
+      store.isPrimaryOwner(req.staffId!) ||
+      store.hasPermission(req.staffId!, 'floor:manage') ||
+      store.hasPermission(req.staffId!, 'orders:accept') ||
+      store.hasPermission(req.staffId!, 'kds:bump');
+    if (!canServe) {
+      res.status(403).json({ error: 'Role cannot mark ready orders picked up / served.' });
+      return;
+    }
+    const isAdminOrManager =
+      store.isPrimaryOwner(req.staffId!) || store.hasPermission(req.staffId!, 'menu:edit');
+    const actingWaiterId =
+      isAdminOrManager &&
+      typeof req.body?.waiterId === 'string' &&
+      store.getStaffById(req.body.waiterId)
+        ? req.body.waiterId
+        : req.staffId!;
+
+    const result = store.markOrderPickedUpByWaiter(req.params.id, actingWaiterId);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    broadcastState('order:picked_up', {
+      orderId: result.order.id,
+      tableId: result.order.tableId,
+      waiterId: result.waiterId,
+      waiterName: result.waiterName,
+      fullyServed: result.fullyServed,
+    });
+    res.json({
+      ok: true,
+      order: result.order,
+      servedCount: result.servedCount,
+      fullyServed: result.fullyServed,
+      waiterId: result.waiterId,
+      waiterName: result.waiterName,
+      employeeCode: result.employeeCode,
+      tableLabel: result.tableLabel,
+      state: store.getScopedStateForStaff(req.staffId!),
+    });
+  });
+
   // Kitchen Display System (KDS)
   app.post('/api/kds/orders/:id/bump', requireStaffPermission('kds:bump'), (req: AuthedRequest, res) => {
     const station = typeof req.body?.station === 'string' ? req.body.station : undefined;

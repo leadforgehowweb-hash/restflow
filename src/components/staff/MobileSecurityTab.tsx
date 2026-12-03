@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Lock, QrCode } from 'lucide-react';
+import { Lock, QrCode, RefreshCw, ShieldCheck } from 'lucide-react';
 import { PublicRestaurantState, ROLE_LABELS } from '../../types/restaurant';
 import { ApiCallFn } from '../../types/api';
 import { QrCodeSvg } from '../QrCodeSvg';
@@ -34,6 +34,20 @@ export const MobileSecurityTab: React.FC<MobileSecurityTabProps> = ({
 
   return (
     <div className="space-y-5">
+      <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-start gap-2.5">
+          <ShieldCheck className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
+          <div className="text-xs text-emerald-950 space-y-0.5">
+            <div className="font-extrabold">
+              Single-Phone Hardware Lock &amp; Data-Safe Mobile Swap · ہر ورکر کے لیے صرف 1 موبائل
+            </div>
+            <p className="text-[11px] text-emerald-900">
+              Ek worker ka sirf 1 hardware-locked phone active rehta hai. Agar mobile change ya ghum ho jaye to naya QR pair karein — purana mobile foran block ho jaye ga aur worker ki saari Hazri, Salary aur Performance history 100% mehfooz rahe gi.
+            </p>
+          </div>
+        </div>
+      </div>
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Left: Generate 1-Time Pairing Code & QR */}
         <form
@@ -187,16 +201,43 @@ export const MobileSecurityTab: React.FC<MobileSecurityTabProps> = ({
                             : 'bg-rose-100 text-rose-800'
                         }`}
                       >
-                        {dev.status}
+                        {dev.status === 'revoked' && dev.replacedAt ? 'REPLACED' : dev.status}
                       </span>
+                      {dev.hardwareBound && (
+                        <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-sky-100 text-sky-900">
+                          HW-LOCKED
+                        </span>
+                      )}
                     </div>
                     <div className="text-[11px] text-gray-600">
-                      Phone: <strong>{dev.deviceName}</strong> · Card: {dev.employeeCode}
+                      Phone: <strong>{dev.deviceName}</strong>
+                      {dev.hardwareLabel ? ` (${dev.hardwareLabel})` : ''} · Card: {dev.employeeCode}
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
-                    {dev.status !== 'approved' && (
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {dev.status === 'approved' && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          apiCall(
+                            '/api/devices/pairing-ticket',
+                            'POST',
+                            {
+                              staffId: dev.staffId,
+                              deviceName: `${dev.staffName} New Phone`,
+                              replaceExisting: true,
+                            },
+                            `Swap QR generated for ${dev.staffName} — all old data remains safe!`
+                          )
+                        }
+                        className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold inline-flex items-center gap-1"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        <span>Replace Phone</span>
+                      </button>
+                    )}
+                    {dev.status !== 'approved' && !dev.replacedAt && (
                       <button
                         type="button"
                         onClick={() =>
@@ -204,7 +245,7 @@ export const MobileSecurityTab: React.FC<MobileSecurityTabProps> = ({
                             `/api/devices/${dev.id}/approve`,
                             'POST',
                             {},
-                            `${dev.staffName} mobile approved!`
+                            `${dev.staffName} mobile approved & hardware-locked!`
                           )
                         }
                         className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"

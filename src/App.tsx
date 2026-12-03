@@ -100,6 +100,36 @@ export default function App() {
   const [copiedGuestUrl, setCopiedGuestUrl] = useState(false);
   const [qrBaseUrl, setQrBaseUrl] = useState<string>(() => getStoredQrBaseUrl());
   const suggestedSharedUrl = getSuggestedSharedUrl();
+  const [alertTarget, setAlertTarget] = useState<{
+    tableId?: string;
+    orderId?: string;
+    kind?: string;
+    seq: number;
+  } | null>(null);
+
+  const handleOpenAlertTarget = (target: {
+    kind?: string;
+    tableId?: string;
+    orderId?: string;
+    notifId?: string;
+  }) => {
+    if (target.notifId) {
+      markNotificationRead(target.notifId);
+    }
+    if (target.kind === 'order_ready') {
+      setActiveNav('kds');
+      return;
+    }
+    setActiveNav('floor');
+    if (target.tableId || target.orderId) {
+      setAlertTarget({
+        tableId: target.tableId,
+        orderId: target.orderId,
+        kind: target.kind,
+        seq: Date.now(),
+      });
+    }
+  };
 
   const [pinModalStaff, setPinModalStaff] = useState<StaffMember | null>(null);
   const [pinInput, setPinInput] = useState('');
@@ -247,6 +277,22 @@ export default function App() {
             )}
           </div>
           <div className="flex items-center gap-2">
+            {(() => {
+              const readyCount = state.orders.filter(
+                (o) =>
+                  o.orderType !== 'takeaway' &&
+                  o.orderType !== 'delivery' &&
+                  o.tableId !== 'TAKEAWAY' &&
+                  o.tableId !== 'DELIVERY' &&
+                  (o.status === 'ready' ||
+                    (o.status === 'in_kitchen' && o.items.some((i) => i.status === 'ready')))
+              ).length;
+              return readyCount > 0 ? (
+                <span className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1">
+                  <span>Kitchen Ready: {readyCount}</span>
+                </span>
+              ) : null;
+            })()}
             {unreadNotificationCount > 0 && (
               <button
                 type="button"
@@ -280,6 +326,7 @@ export default function App() {
             hasPermission={hasPermission}
             apiCall={apiCall}
             lockedToStaffId={activeStaff.id}
+            boundDevice={boundDevice}
           />
         </div>
         <ToastStack toasts={toasts} />
@@ -323,6 +370,7 @@ export default function App() {
             hasPermission={hasPermission}
             apiCall={apiCall}
             lockedToStaffId={activeStaff.id}
+            boundDevice={boundDevice}
           />
         </div>
         <ToastStack toasts={toasts} />
@@ -409,6 +457,15 @@ export default function App() {
       o.status !== 'rejected'
   ).length;
   const activeWaiterCallsCount = state.tables.filter((t) => t.waiterCall.active).length;
+  const readyForPickupCount = state.orders.filter(
+    (o) =>
+      o.orderType !== 'takeaway' &&
+      o.orderType !== 'delivery' &&
+      o.tableId !== 'TAKEAWAY' &&
+      o.tableId !== 'DELIVERY' &&
+      (o.status === 'ready' ||
+        (o.status === 'in_kitchen' && o.items.some((i) => i.status === 'ready')))
+  ).length;
   const activeKdsCount = state.orders.filter(
     (o) => o.status === 'in_kitchen' || o.status === 'ready'
   ).length;
@@ -452,7 +509,7 @@ export default function App() {
       label: 'Waiter App & Scan',
       icon: BellRing,
       perm: 'floor:view',
-      badge: activeWaiterCallsCount,
+      badge: activeWaiterCallsCount + readyForPickupCount,
     },
     {
       id: 'guest',
@@ -549,6 +606,7 @@ export default function App() {
           markNotificationRead={markNotificationRead}
           markAllNotificationsRead={markAllNotificationsRead}
           clearNotifications={clearNotifications}
+          onOpenAlertTarget={handleOpenAlertTarget}
         />
 
         {/* Workspace Viewport (+ Optional Side-by-Side Guest Phone Simulator) */}
@@ -596,6 +654,7 @@ export default function App() {
                     hasPermission={hasPermission}
                     apiCall={apiCall}
                     onOpenGuestTable={openGuestInSplit}
+                    alertTarget={alertTarget}
                   />
                 )}
                 {activeNav === 'takeaway' && (
@@ -746,7 +805,7 @@ export default function App() {
         />
       )}
 
-      <ToastStack toasts={toasts} />
+      <ToastStack toasts={toasts} onSelectToast={handleOpenAlertTarget} />
     </div>
   );
 }

@@ -189,7 +189,10 @@ function createAuthStaffService(ctx) {
     const now = Date.now();
     const activeTickets = (ctx.state.devicePairingTickets || []).filter((t) => t.expiresAt > now).map(({ codeHash: _ch, ...pub }) => pub);
     const devices = (ctx.state.authorizedDevices || []).map(
-      ({ deviceSecretHash: _dh, ...pub }) => pub
+      ({ deviceSecretHash: _dh, hardwareSignatureHash: _hsh, ...pub }) => ({
+        ...pub,
+        hardwareBound: Boolean(_hsh)
+      })
     );
     return {
       settings: {
@@ -396,7 +399,27 @@ function createAuthStaffService(ctx) {
     ctx.state.settings.strictDeviceLock = strict;
     ctx.schedulePersist();
   };
-  const createDevicePairingTicket = (staffId, deviceName) => {
+  const toPublicDevice = (device) => {
+    const { deviceSecretHash: _dh, hardwareSignatureHash: _hsh, ...pub } = device;
+    return {
+      ...pub,
+      hardwareBound: Boolean(_hsh)
+    };
+  };
+  const supersedeExistingStaffDevices = (staffId, newDeviceId, now) => {
+    const replacedIds = [];
+    for (const dev of ctx.state.authorizedDevices || []) {
+      if (dev.staffId === staffId && dev.id !== newDeviceId && dev.status !== "revoked") {
+        dev.status = "revoked";
+        dev.replacedAt = now;
+        dev.replacedByDeviceId = newDeviceId;
+        dev.deviceSecretHash = sha256Hex(`REPLACED:${crypto2.randomUUID()}`);
+        replacedIds.push(dev.id);
+      }
+    }
+    return replacedIds;
+  };
+  const createDevicePairingTicket = (staffId, deviceName, replaceExisting = false) => {
     const member = ctx.getStaffById(staffId);
     if (!member) return { ok: false, error: "Staff member not found." };
     if (member.role === "owner") {
@@ -404,7 +427,10 @@ function createAuthStaffService(ctx) {
     }
     const now = Date.now();
     ctx.state.devicePairingTickets = (ctx.state.devicePairingTickets || []).filter(
-      (t) => t.expiresAt > now
+      (t) => t.expiresAt > now && t.staffId !== member.id
+    );
+    const hasExistingApproved = (ctx.state.authorizedDevices || []).some(
+      (d) => d.staffId === member.id && d.status === "approved"
     );
     const rawCode = `SG-${crypto2.randomBytes(3).toString("hex").toUpperCase()}`;
     const ticket = {
@@ -415,6 +441,7 @@ function createAuthStaffService(ctx) {
       staffName: member.name,
       role: member.role,
       deviceName: String(deviceName || `${member.name} Mobile`).trim().slice(0, 60),
+      replaceExisting: Boolean(replaceExisting || hasExistingApproved),
       createdAt: now,
       expiresAt: now + 30 * 60 * 1e3
     };
@@ -423,9 +450,16 @@ function createAuthStaffService(ctx) {
     const { codeHash: _ch, ...pubTicket } = ticket;
     return { ok: true, ticket: pubTicket };
   };
-  const redeemPairingCode = (code, deviceName, userAgentShort) => {
+  const redeemPairingCode = (code, deviceName, userAgentShort, hardwareId, hardwareLabel) => {
     const normalized = String(code || "").trim().toUpperCase();
     if (!normalized) return { ok: false, error: "Pairing code is required." };
+    const cleanHwId = String(hardwareId || "").trim();
+    if (ctx.state.settings.strictDeviceLock !== false && cleanHwId.length < 12) {
+      return {
+        ok: false,
+        error: "Hardware signature unavailable in this browser. Refresh and try again."
+      };
+    }
     const now = Date.now();
     ctx.state.devicePairingTickets = (ctx.state.devicePairingTickets || []).filter(
       (t) => t.expiresAt > now
@@ -441,6 +475,8 @@ function createAuthStaffService(ctx) {
     if (!member) return { ok: false, error: "Assigned staff member no longer exists." };
     const deviceSecret = crypto2.randomBytes(24).toString("hex");
     const deviceId = `dev-${crypto2.randomUUID().slice(0, 8)}`;
+    const hwHash = cleanHwId ? sha256Hex(cleanHwId) : null;
+    const hwLabelClean = hardwareLabel ? String(hardwareLabel).trim().slice(0, 60) : null;
     const device = {
       id: deviceId,
       staffId: member.id,
@@ -449,23 +485,35 @@ function createAuthStaffService(ctx) {
       role: member.role,
       deviceName: String(deviceName || ticket.deviceName || `${member.name} Mobile`).trim().slice(0, 60),
       userAgentShort: String(userAgentShort || "").slice(0, 80),
+      hardwareBound: Boolean(hwHash),
+      hardwareLabel: hwLabelClean,
+      hardwareSignatureHash: hwHash,
+      replacedAt: null,
+      replacedByDeviceId: null,
       status: "approved",
       requestedAt: now,
       approvedAt: now,
-      approvedByStaffName: "Owner Pairing Code",
+      approvedByStaffName: ticket.replaceExisting ? "Owner Mobile Transfer (Data Preserved)" : "Owner Hardware Pairing",
       lastSeenAt: now,
       deviceSecretHash: sha256Hex(deviceSecret)
     };
     if (!Array.isArray(ctx.state.authorizedDevices)) ctx.state.authorizedDevices = [];
+    const replacedDeviceIds = supersedeExistingStaffDevices(member.id, deviceId, now);
     ctx.state.authorizedDevices.unshift(device);
     ctx.schedulePersist();
     const cookieToken = signDeviceCookieToken(deviceId, deviceSecret);
     const staffToken = signStaffToken(member.id, deviceId);
-    const { deviceSecretHash: _dh, ...pubDevice } = device;
     const { pinHash: _h, pinSalt: _s, ...pubStaff } = member;
-    return { ok: true, device: pubDevice, cookieToken, staff: pubStaff, token: staffToken };
+    return {
+      ok: true,
+      device: toPublicDevice(device),
+      cookieToken,
+      staff: pubStaff,
+      token: staffToken,
+      replacedDeviceIds
+    };
   };
-  const requestDeviceApproval = (identifierOrStaffId, deviceName, userAgentShort) => {
+  const requestDeviceApproval = (identifierOrStaffId, deviceName, userAgentShort, hardwareId, hardwareLabel) => {
     const member = resolveStaffIdentifier(ctx, identifierOrStaffId);
     if (!member) {
       return { ok: false, error: `Staff Card ID or profile "${identifierOrStaffId}" not found.` };
@@ -473,9 +521,11 @@ function createAuthStaffService(ctx) {
     if (member.role === "owner") {
       return { ok: false, error: "Owner must sign in using the Owner Master Passcode." };
     }
+    const cleanHwId = String(hardwareId || "").trim();
     const now = Date.now();
     const deviceSecret = crypto2.randomBytes(24).toString("hex");
     const deviceId = `dev-${crypto2.randomUUID().slice(0, 8)}`;
+    const hwHash = cleanHwId.length >= 12 ? sha256Hex(cleanHwId) : null;
     const device = {
       id: deviceId,
       staffId: member.id,
@@ -484,6 +534,11 @@ function createAuthStaffService(ctx) {
       role: member.role,
       deviceName: String(deviceName || `${member.name} Phone`).trim().slice(0, 60),
       userAgentShort: String(userAgentShort || "").slice(0, 80),
+      hardwareBound: Boolean(hwHash),
+      hardwareLabel: hardwareLabel ? String(hardwareLabel).trim().slice(0, 60) : null,
+      hardwareSignatureHash: hwHash,
+      replacedAt: null,
+      replacedByDeviceId: null,
       status: "pending",
       requestedAt: now,
       approvedAt: null,
@@ -495,48 +550,95 @@ function createAuthStaffService(ctx) {
     ctx.state.authorizedDevices.unshift(device);
     ctx.schedulePersist();
     const cookieToken = signDeviceCookieToken(deviceId, deviceSecret);
-    const { deviceSecretHash: _dh, ...pubDevice } = device;
-    return { ok: true, device: pubDevice, cookieToken };
+    return { ok: true, device: toPublicDevice(device), cookieToken };
   };
   const approveDevice = (deviceId, actorName = "Owner") => {
     const device = (ctx.state.authorizedDevices || []).find((d) => d.id === deviceId);
     if (!device) return { ok: false, error: "Device request not found." };
+    const now = Date.now();
     device.status = "approved";
-    device.approvedAt = Date.now();
+    device.approvedAt = now;
     device.approvedByStaffName = actorName;
+    device.replacedAt = null;
+    device.replacedByDeviceId = null;
+    const replacedDeviceIds = supersedeExistingStaffDevices(device.staffId, device.id, now);
     ctx.schedulePersist();
-    const { deviceSecretHash: _dh, ...pubDevice } = device;
-    return { ok: true, device: pubDevice };
+    return { ok: true, device: toPublicDevice(device), replacedDeviceIds };
   };
   const revokeDevice = (deviceId) => {
     const device = (ctx.state.authorizedDevices || []).find((d) => d.id === deviceId);
     if (!device) return { ok: false, error: "Device not found." };
     device.status = "revoked";
+    device.deviceSecretHash = sha256Hex(`REVOKED:${crypto2.randomUUID()}`);
     ctx.schedulePersist();
-    const { deviceSecretHash: _dh, ...pubDevice } = device;
-    return { ok: true, device: pubDevice };
+    return { ok: true, device: toPublicDevice(device) };
   };
-  const inspectDeviceCookie = (cookieToken) => {
-    if (!cookieToken) return { status: "none", device: null, staffHasPin: false };
+  const inspectDeviceCookie = (cookieToken, hardwareId) => {
+    if (!cookieToken) {
+      return {
+        status: "none",
+        device: null,
+        staffHasPin: false,
+        hardwareMismatch: false
+      };
+    }
     const parsed = verifyDeviceCookieToken(cookieToken);
-    if (!parsed) return { status: "none", device: null, staffHasPin: false };
+    if (!parsed) {
+      return {
+        status: "none",
+        device: null,
+        staffHasPin: false,
+        hardwareMismatch: false
+      };
+    }
     const device = (ctx.state.authorizedDevices || []).find((d) => d.id === parsed.deviceId);
     if (!device || device.deviceSecretHash !== sha256Hex(parsed.secret)) {
-      return { status: "none", device: null, staffHasPin: false };
+      return {
+        status: "none",
+        device: null,
+        staffHasPin: false,
+        hardwareMismatch: false
+      };
     }
     const member = ctx.getStaffById(device.staffId);
-    if (!member) return { status: "revoked", device: null, staffHasPin: false };
-    const { deviceSecretHash: _dh, ...pubDevice } = device;
+    if (!member) {
+      return {
+        status: "revoked",
+        device: null,
+        staffHasPin: false,
+        hardwareMismatch: false
+      };
+    }
+    const cleanHwId = String(hardwareId || "").trim();
+    if (device.hardwareSignatureHash && cleanHwId) {
+      if (sha256Hex(cleanHwId) !== device.hardwareSignatureHash) {
+        return {
+          status: "revoked",
+          device: toPublicDevice(device),
+          staffHasPin: Boolean(member.hasPin && member.pinHash),
+          hardwareMismatch: true
+        };
+      }
+    }
     return {
       status: device.status,
-      device: pubDevice,
-      staffHasPin: Boolean(member.hasPin && member.pinHash)
+      device: toPublicDevice(device),
+      staffHasPin: Boolean(member.hasPin && member.pinHash),
+      hardwareMismatch: false
     };
   };
-  const authenticateByDeviceCookie = (cookieToken, pin) => {
-    const inspected = inspectDeviceCookie(cookieToken);
+  const authenticateByDeviceCookie = (cookieToken, pin, hardwareId, hardwareLabel) => {
+    const inspected = inspectDeviceCookie(cookieToken, hardwareId);
     if (inspected.status === "none" || !inspected.device) {
       return { ok: false, status: "none", error: "This mobile is not registered as a staff device." };
+    }
+    if (inspected.hardwareMismatch) {
+      return {
+        ok: false,
+        status: "revoked",
+        error: "Hardware Lock Mismatch: Yeh mobile is staff account par registered nahi hai.",
+        device: inspected.device
+      };
     }
     if (inspected.status === "pending") {
       return {
@@ -550,12 +652,24 @@ function createAuthStaffService(ctx) {
       return {
         ok: false,
         status: "revoked",
-        error: "This mobile device access was revoked by the Primary Owner.",
+        error: inspected.device.replacedAt ? "This old mobile was replaced by a new registered phone." : "This mobile device access was revoked by the Primary Owner.",
         device: inspected.device
       };
     }
     const member = ctx.getStaffById(inspected.device.staffId);
     if (!member) return { ok: false, status: "revoked", error: "Staff profile no longer exists." };
+    const cleanHwId = String(hardwareId || "").trim();
+    const internalDev = (ctx.state.authorizedDevices || []).find((d) => d.id === inspected.device.id);
+    if (internalDev?.hardwareSignatureHash && cleanHwId.length >= 12) {
+      if (sha256Hex(cleanHwId) !== internalDev.hardwareSignatureHash) {
+        return {
+          ok: false,
+          status: "revoked",
+          error: "Hardware Lock Mismatch: Sirf original paired phone hi open ho sakta hai.",
+          device: inspected.device
+        };
+      }
+    }
     if (member.hasPin && member.pinHash && member.pinSalt) {
       if (!pin) {
         return {
@@ -574,14 +688,57 @@ function createAuthStaffService(ctx) {
         };
       }
     }
-    const internalDev = (ctx.state.authorizedDevices || []).find((d) => d.id === inspected.device.id);
     if (internalDev) {
       internalDev.lastSeenAt = Date.now();
+      if (!internalDev.hardwareSignatureHash && cleanHwId.length >= 12) {
+        internalDev.hardwareSignatureHash = sha256Hex(cleanHwId);
+        internalDev.hardwareBound = true;
+      }
+      if (hardwareLabel && !internalDev.hardwareLabel) {
+        internalDev.hardwareLabel = String(hardwareLabel).trim().slice(0, 60);
+      }
       ctx.schedulePersist();
     }
     const token = signStaffToken(member.id, inspected.device.id);
     const { pinHash: _h, pinSalt: _s, ...pubStaff } = member;
-    return { ok: true, token, staff: pubStaff, device: inspected.device };
+    return {
+      ok: true,
+      token,
+      staff: pubStaff,
+      device: internalDev ? toPublicDevice(internalDev) : inspected.device
+    };
+  };
+  const verifyBoundDeviceHardware = (deviceId, staffId, hardwareId) => {
+    if (!deviceId) {
+      return {
+        ok: false,
+        error: "Hardware Lock Active: Sirf aap ke paired mobile phone se hi Hazri/Chutti lag sakti hai."
+      };
+    }
+    const device = (ctx.state.authorizedDevices || []).find((d) => d.id === deviceId);
+    if (!device || device.status !== "approved") {
+      return {
+        ok: false,
+        error: "Yeh mobile phone block ya tabdeel kar diya gaya hai. Owner se naya QR lein."
+      };
+    }
+    if (device.staffId !== staffId) {
+      return {
+        ok: false,
+        error: "Security Alert: Yeh mobile kisi doosre staff member ke naam registered hai."
+      };
+    }
+    const cleanHwId = String(hardwareId || "").trim();
+    if (device.hardwareSignatureHash) {
+      if (!cleanHwId || sha256Hex(cleanHwId) !== device.hardwareSignatureHash) {
+        return {
+          ok: false,
+          error: "Hardware Lock Mismatch: Doosre mobile ya browser se Hazri nahi lag sakti."
+        };
+      }
+    }
+    device.lastSeenAt = Date.now();
+    return { ok: true, device: toPublicDevice(device) };
   };
   const isDeviceRevoked = (deviceId) => {
     if (!deviceId) return false;
@@ -908,6 +1065,7 @@ function createAuthStaffService(ctx) {
     revokeDevice,
     inspectDeviceCookie,
     authenticateByDeviceCookie,
+    verifyBoundDeviceHardware,
     isDeviceRevoked,
     awardWaiterBonus,
     updatePayrollRules,
@@ -1072,6 +1230,7 @@ function createFinanceCrmService(ctx) {
     table.rewards.points += Math.max(50, Math.round(netSubtotal / 20));
     table.status = "free";
     table.seatedAt = null;
+    table.vacatedAt = Date.now();
     table.guestCount = 0;
     table.guestGroupLabel = "Available";
     table.waiterCall = { active: false, reason: "", requestedAt: null, arrived: false, arrivedAt: null };
@@ -1637,6 +1796,21 @@ function deductOrderRecipeInventory(ctx, order, actorLabel, now) {
   }
 }
 function createFloorOrderService(ctx) {
+  const syncOrderWaiter = (order, fallbackStaffId) => {
+    if (order.orderType === "takeaway" || order.orderType === "delivery") return;
+    const table = ctx.state.tables.find((t) => t.id === order.tableId);
+    const assignedId = table?.assignedWaiterId || order.waiterId || fallbackStaffId || null;
+    const assignedStaff = assignedId ? ctx.getStaffById(assignedId) : void 0;
+    if (assignedStaff) {
+      order.waiterId = assignedStaff.id;
+      order.waiterName = assignedStaff.name;
+      order.waiterEmployeeCode = assignedStaff.employeeCode || null;
+    } else if (!assignedId) {
+      order.waiterId = null;
+      order.waiterName = null;
+      order.waiterEmployeeCode = null;
+    }
+  };
   const setKdsTargetMinutes = (minutes) => {
     const clamped = Math.max(2, Math.min(120, Math.round(Number(minutes) || 15)));
     ctx.state.settings.kdsTargetMinutes = clamped;
@@ -1669,11 +1843,13 @@ function createFloorOrderService(ctx) {
     if (table.status === "free") {
       table.status = "waiting_order";
       table.seatedAt = Date.now();
+      table.vacatedAt = null;
       table.guestCount = Math.max(1, table.guestCount || 2);
       table.guestGroupLabel = table.guestGroupLabel === "Available" ? "Walk-in Guests" : table.guestGroupLabel;
     } else if (table.status === "occupied") {
       table.status = "waiting_order";
     }
+    const assignedWaiter = table.assignedWaiterId ? ctx.getStaffById(table.assignedWaiterId) : void 0;
     const order = {
       id: `ord-${ctx.state.nextOrderSeq}`,
       orderNumber: `#${ctx.state.nextOrderSeq}`,
@@ -1686,8 +1862,13 @@ function createFloorOrderService(ctx) {
       status: "pending_staff",
       createdAt: Date.now(),
       acceptedAt: null,
+      readyAt: null,
+      pickedUpAt: null,
       completedAt: null,
       acceptedByStaffId: null,
+      waiterId: assignedWaiter?.id ?? null,
+      waiterName: assignedWaiter?.name ?? null,
+      waiterEmployeeCode: assignedWaiter?.employeeCode ?? null,
       subtotal: built.subtotal,
       discountTotal: built.discountTotal,
       total: built.subtotal - built.discountTotal
@@ -1722,6 +1903,7 @@ function createFloorOrderService(ctx) {
     const allAlreadyReady = order.items.length > 0 && order.items.every((i) => i.status === "ready" || i.status === "served");
     order.status = allAlreadyReady ? "ready" : "in_kitchen";
     order.acceptedAt = now;
+    order.readyAt = allAlreadyReady ? now : null;
     order.acceptedByStaffId = staffId;
     const staffMember = ctx.getStaffById(staffId);
     if (staffMember) staffMember.ordersHandled += 1;
@@ -1730,6 +1912,7 @@ function createFloorOrderService(ctx) {
       if (!table.waiterCall.active) table.status = "occupied";
       if (!table.assignedWaiterId) table.assignedWaiterId = staffId;
     }
+    syncOrderWaiter(order, staffId);
     deductOrderRecipeInventory(ctx, order, `${staffMember?.name ?? "Staff"} (Order ${order.orderNumber})`, now);
     ctx.schedulePersist();
     return { ok: true, order };
@@ -1766,15 +1949,21 @@ function createFloorOrderService(ctx) {
         }
       }
     }
+    const now = Date.now();
     const allServed = order.items.every((i) => i.status === "served");
     const allReadyOrServed = order.items.every((i) => i.status === "ready" || i.status === "served");
+    syncOrderWaiter(order);
     if (allServed) {
       order.status = "served";
-      order.completedAt = order.completedAt || Date.now();
+      order.readyAt = order.readyAt || now;
+      order.pickedUpAt = order.pickedUpAt || now;
+      order.completedAt = order.completedAt || now;
     } else if (allReadyOrServed) {
       order.status = "ready";
+      order.readyAt = order.readyAt || now;
     } else {
       order.status = "in_kitchen";
+      order.readyAt = null;
     }
     ctx.schedulePersist();
     return true;
@@ -1830,16 +2019,79 @@ function createFloorOrderService(ctx) {
         }
       }
     }
+    const now = Date.now();
     const allServed = order.items.every((i) => i.status === "served");
     const allReady = order.items.every((i) => i.status === "ready" || i.status === "served");
+    syncOrderWaiter(order);
     if (allServed) {
       order.status = "served";
-      order.completedAt = order.completedAt || Date.now();
+      order.readyAt = order.readyAt || now;
+      order.pickedUpAt = order.pickedUpAt || now;
+      order.completedAt = order.completedAt || now;
     } else if (allReady) {
       order.status = "ready";
+      order.readyAt = order.readyAt || now;
     }
     ctx.schedulePersist();
     return true;
+  };
+  const markOrderPickedUpByWaiter = (orderId, staffId) => {
+    const order = ctx.state.orders.find((o) => o.id === orderId);
+    if (!order) return { ok: false, status: 404, error: "Order not found." };
+    if (order.status === "rejected" || order.status === "served") {
+      return { ok: false, status: 400, error: "Order is already completed or closed." };
+    }
+    const readyItems = order.items.filter((i) => i.status === "ready");
+    const fallbackUnserved = order.status === "ready" ? order.items.filter((i) => i.status !== "served") : [];
+    const toServe = readyItems.length > 0 ? readyItems : fallbackUnserved;
+    if (toServe.length === 0) {
+      return {
+        ok: false,
+        status: 400,
+        error: "No ready dishes waiting for pickup on this order yet."
+      };
+    }
+    const now = Date.now();
+    const actingStaff = ctx.getStaffById(staffId);
+    const table = ctx.state.tables.find((t) => t.id === order.tableId);
+    for (const item of toServe) {
+      item.status = "served";
+      item.preparedAt = item.preparedAt || now;
+    }
+    if (table && !table.assignedWaiterId && actingStaff?.role === "waiter") {
+      table.assignedWaiterId = actingStaff.id;
+    }
+    syncOrderWaiter(order, staffId);
+    const waiterId = actingStaff?.id || order.waiterId || staffId;
+    const waiterName = actingStaff?.name || order.waiterName || "Waiter";
+    const employeeCode = actingStaff?.employeeCode || order.waiterEmployeeCode || waiterId.toUpperCase();
+    order.servedByWaiterId = waiterId;
+    order.servedByWaiterName = waiterName;
+    order.servedByEmployeeCode = employeeCode;
+    order.pickedUpAt = now;
+    const fullyServed = order.items.every((i) => i.status === "served");
+    if (fullyServed) {
+      order.status = "served";
+      order.readyAt = order.readyAt || now;
+      order.completedAt = order.completedAt || now;
+    }
+    if (table && table.status === "waiting_order") {
+      const stillPending = ctx.state.orders.some(
+        (o) => o.tableId === table.id && o.sessionId === table.currentSessionId && o.status === "pending_staff"
+      );
+      if (!stillPending) table.status = "occupied";
+    }
+    ctx.schedulePersist();
+    return {
+      ok: true,
+      order,
+      servedCount: toServe.length,
+      fullyServed,
+      waiterId,
+      waiterName,
+      employeeCode,
+      tableLabel: order.tableLabel || order.tableId
+    };
   };
   const callWaiter = (tableId, reason) => {
     const table = ctx.state.tables.find((t) => t.id === tableId);
@@ -1971,13 +2223,30 @@ function createFloorOrderService(ctx) {
       }
     }
     if (count === 0) return { ok: false, error: "No matching tables found to scan/claim." };
+    for (const ord of ctx.state.orders) {
+      if (set.has(ord.tableId) && ord.orderType !== "takeaway" && ord.orderType !== "delivery" && (ord.status === "pending_staff" || ord.status === "in_kitchen" || ord.status === "ready")) {
+        ord.waiterId = staff.id;
+        ord.waiterName = staff.name;
+        ord.waiterEmployeeCode = staff.employeeCode || null;
+      }
+    }
     ctx.schedulePersist();
     return { ok: true, count };
   };
   const updateTable = (tableId, patch) => {
     const table = ctx.state.tables.find((t) => t.id === tableId);
     if (!table) return false;
-    if (patch.assignedWaiterId !== void 0) table.assignedWaiterId = patch.assignedWaiterId;
+    if (patch.assignedWaiterId !== void 0) {
+      table.assignedWaiterId = patch.assignedWaiterId;
+      const wStaff = patch.assignedWaiterId ? ctx.getStaffById(patch.assignedWaiterId) : void 0;
+      for (const ord of ctx.state.orders) {
+        if (ord.tableId === table.id && ord.orderType !== "takeaway" && ord.orderType !== "delivery" && (ord.status === "pending_staff" || ord.status === "in_kitchen" || ord.status === "ready")) {
+          ord.waiterId = wStaff?.id ?? null;
+          ord.waiterName = wStaff?.name ?? null;
+          ord.waiterEmployeeCode = wStaff?.employeeCode ?? null;
+        }
+      }
+    }
     if (patch.guestCount !== void 0) table.guestCount = Math.max(0, patch.guestCount);
     if (patch.guestGroupLabel !== void 0) table.guestGroupLabel = patch.guestGroupLabel;
     if (typeof patch.guestAccessLocked === "boolean") {
@@ -1993,8 +2262,10 @@ function createFloorOrderService(ctx) {
     }
     if (typeof patch.label === "string" && patch.label.trim()) table.label = patch.label.trim();
     if (patch.status === "free") {
+      const wasOccupied = table.status !== "free";
       table.status = "free";
       table.seatedAt = null;
+      table.vacatedAt = wasOccupied ? Date.now() : table.vacatedAt || Date.now();
       table.guestCount = 0;
       table.guestGroupLabel = "Available";
       table.waiterCall = { active: false, reason: "", requestedAt: null, arrived: false, arrivedAt: null };
@@ -2009,6 +2280,7 @@ function createFloorOrderService(ctx) {
       const wasFree = table.status === "free";
       table.status = "occupied";
       table.seatedAt = table.seatedAt || Date.now();
+      table.vacatedAt = null;
       if (table.guestCount === 0) table.guestCount = 2;
       if (table.guestGroupLabel === "Available") table.guestGroupLabel = "Walk-in Guests";
       if (wasFree) {
@@ -2039,6 +2311,7 @@ function createFloorOrderService(ctx) {
       guestCount: 0,
       guestGroupLabel: "Available",
       seatedAt: null,
+      vacatedAt: Date.now(),
       qrActive: true,
       currentSessionId: `sess-${id.toLowerCase()}-${Date.now().toString(36)}`,
       tablePin: generateTablePin(),
@@ -2154,6 +2427,7 @@ function createFloorOrderService(ctx) {
             guestCount: 0,
             guestGroupLabel: "Available",
             seatedAt: null,
+            vacatedAt: Date.now(),
             qrActive: true,
             currentSessionId: `sess-t${num}-1`,
             tablePin: generateTablePin(),
@@ -2207,6 +2481,7 @@ function createFloorOrderService(ctx) {
     if (toTable.status === "free") {
       toTable.status = fromTable.status === "waiting_order" ? "waiting_order" : "occupied";
       toTable.seatedAt = fromTable.seatedAt || Date.now();
+      toTable.vacatedAt = null;
       toTable.guestCount = Math.max(1, fromTable.guestCount || 2);
       toTable.guestGroupLabel = fromTable.guestGroupLabel || "Transferred Party";
       toTable.assignedWaiterId = toTable.assignedWaiterId || fromTable.assignedWaiterId;
@@ -2224,6 +2499,7 @@ function createFloorOrderService(ctx) {
     }
     fromTable.status = "free";
     fromTable.seatedAt = null;
+    fromTable.vacatedAt = Date.now();
     fromTable.guestCount = 0;
     fromTable.guestGroupLabel = "Available";
     fromTable.waiterCall = { active: false, reason: "", requestedAt: null, arrived: false, arrivedAt: null };
@@ -2275,6 +2551,8 @@ function createFloorOrderService(ctx) {
       status: allPreMade ? "ready" : "in_kitchen",
       createdAt: now,
       acceptedAt: now,
+      readyAt: allPreMade ? now : null,
+      pickedUpAt: null,
       completedAt: allPreMade ? now : null,
       acceptedByStaffId: input.staffId,
       subtotal: built.subtotal,
@@ -2458,6 +2736,7 @@ function createFloorOrderService(ctx) {
     if (table.status === "free") {
       table.status = "occupied";
       table.seatedAt = Date.now();
+      table.vacatedAt = null;
       table.guestCount = Math.max(1, table.guestCount || 2);
       table.guestGroupLabel = table.guestGroupLabel === "Available" ? "Walk-in Guests" : table.guestGroupLabel;
     }
@@ -2497,6 +2776,7 @@ function createFloorOrderService(ctx) {
       if (table.status === "free") {
         table.status = "occupied";
         table.seatedAt = Date.now();
+        table.vacatedAt = null;
         table.guestCount = table.guestCheckInRequest?.guestCount || Math.max(1, table.guestCount || 2);
         table.guestGroupLabel = table.guestGroupLabel === "Available" ? "Walk-in Guests" : table.guestGroupLabel;
       }
@@ -2551,6 +2831,7 @@ function createFloorOrderService(ctx) {
       if (table.status === "free") {
         table.status = "occupied";
         table.seatedAt = Date.now();
+        table.vacatedAt = null;
         table.guestCount = Math.max(1, table.guestCount || 2);
         table.guestGroupLabel = "Walk-in Guests";
       }
@@ -2588,6 +2869,7 @@ function createFloorOrderService(ctx) {
     advanceOrderItemStatus,
     assignOrderItemChef,
     bumpOrderTicket,
+    markOrderPickedUpByWaiter,
     callWaiter,
     markWaiterArrived,
     confirmWaiterArrival,
@@ -4351,6 +4633,7 @@ function createInitialTables(now, min) {
       guestCount: 0,
       guestGroupLabel: "Available",
       seatedAt: null,
+      vacatedAt: now - 14 * min,
       qrActive: true,
       currentSessionId: "sess-t4-1",
       waiterCall: { active: false, reason: "", requestedAt: null, arrived: false, arrivedAt: null },
@@ -4383,6 +4666,7 @@ function createInitialTables(now, min) {
       guestCount: 0,
       guestGroupLabel: "Available",
       seatedAt: null,
+      vacatedAt: now - 38 * min,
       qrActive: true,
       currentSessionId: "sess-t6-1",
       waiterCall: { active: false, reason: "", requestedAt: null, arrived: false, arrivedAt: null },
@@ -4415,6 +4699,7 @@ function createInitialTables(now, min) {
       guestCount: 0,
       guestGroupLabel: "Available",
       seatedAt: null,
+      vacatedAt: now - 9 * min,
       qrActive: true,
       currentSessionId: "sess-t8-1",
       waiterCall: { active: false, reason: "", requestedAt: null, arrived: false, arrivedAt: null },
@@ -4435,6 +4720,7 @@ function createInitialTables(now, min) {
       guestCount: 0,
       guestGroupLabel: "Available",
       seatedAt: null,
+      vacatedAt: now - (num % 9 + 1) * 6 * min,
       qrActive: true,
       currentSessionId: `sess-t${num}-1`,
       waiterCall: { active: false, reason: "", requestedAt: null, arrived: false, arrivedAt: null },
@@ -4443,6 +4729,7 @@ function createInitialTables(now, min) {
   }
   return tables.map((t) => ({
     ...t,
+    vacatedAt: t.status === "free" ? t.vacatedAt ?? now : null,
     tablePin: t.tablePin || generateTablePin(),
     guestSessionNonce: t.guestSessionNonce || crypto7.randomBytes(6).toString("hex"),
     guestAccessEpoch: t.guestAccessEpoch ?? 1,
@@ -6175,6 +6462,10 @@ function migrateParsedState(parsed, persistLocal = true) {
     if (t.guestCheckInRequest === void 0) {
       t.guestCheckInRequest = null;
     }
+    if (t.vacatedAt === void 0) {
+      t.vacatedAt = t.status === "free" ? Date.now() : null;
+      migrated = true;
+    }
   }
   if (parsed.settings && (!parsed.settings.brandName || parsed.settings.brandName === "WebSoln Labs")) {
     parsed.settings.brandName = "Howweb Labs";
@@ -6711,13 +7002,14 @@ var RestaurantStore = class {
     this.setStaffPin = (staffId, pin) => this.authStaff.setStaffPin(staffId, pin);
     this.toggleRequirePin = (requirePin) => this.authStaff.toggleRequirePin(requirePin);
     this.toggleStrictDeviceLock = (strict) => this.authStaff.toggleStrictDeviceLock(strict);
-    this.createDevicePairingTicket = (staffId, deviceName) => this.authStaff.createDevicePairingTicket(staffId, deviceName);
-    this.redeemPairingCode = (code, deviceName, ua) => this.authStaff.redeemPairingCode(code, deviceName, ua);
-    this.requestDeviceApproval = (idOrStaff, deviceName, ua) => this.authStaff.requestDeviceApproval(idOrStaff, deviceName, ua);
+    this.createDevicePairingTicket = (staffId, deviceName, replaceExisting = false) => this.authStaff.createDevicePairingTicket(staffId, deviceName, replaceExisting);
+    this.redeemPairingCode = (code, deviceName, ua, hardwareId, hardwareLabel) => this.authStaff.redeemPairingCode(code, deviceName, ua, hardwareId, hardwareLabel);
+    this.requestDeviceApproval = (idOrStaff, deviceName, ua, hardwareId, hardwareLabel) => this.authStaff.requestDeviceApproval(idOrStaff, deviceName, ua, hardwareId, hardwareLabel);
     this.approveDevice = (deviceId, actorName) => this.authStaff.approveDevice(deviceId, actorName);
     this.revokeDevice = (deviceId) => this.authStaff.revokeDevice(deviceId);
-    this.inspectDeviceCookie = (cookieToken) => this.authStaff.inspectDeviceCookie(cookieToken);
-    this.authenticateByDeviceCookie = (cookieToken, pin) => this.authStaff.authenticateByDeviceCookie(cookieToken, pin);
+    this.inspectDeviceCookie = (cookieToken, hardwareId) => this.authStaff.inspectDeviceCookie(cookieToken, hardwareId);
+    this.authenticateByDeviceCookie = (cookieToken, pin, hardwareId, hardwareLabel) => this.authStaff.authenticateByDeviceCookie(cookieToken, pin, hardwareId, hardwareLabel);
+    this.verifyBoundDeviceHardware = (deviceId, staffId, hardwareId) => this.authStaff.verifyBoundDeviceHardware(deviceId, staffId, hardwareId);
     this.isDeviceRevoked = (deviceId) => this.authStaff.isDeviceRevoked(deviceId);
     this.awardWaiterBonus = (...a) => this.authStaff.awardWaiterBonus(...a);
     this.updatePayrollRules = (...a) => this.authStaff.updatePayrollRules(...a);
@@ -6735,6 +7027,7 @@ var RestaurantStore = class {
     this.advanceOrderItemStatus = (...a) => this.floorOrder.advanceOrderItemStatus(...a);
     this.assignOrderItemChef = (...a) => this.floorOrder.assignOrderItemChef(...a);
     this.bumpOrderTicket = (...a) => this.floorOrder.bumpOrderTicket(...a);
+    this.markOrderPickedUpByWaiter = (orderId, staffId) => this.floorOrder.markOrderPickedUpByWaiter(orderId, staffId);
     this.callWaiter = (tableId, reason) => this.floorOrder.callWaiter(tableId, reason);
     this.markWaiterArrived = (tableId, staffId) => this.floorOrder.markWaiterArrived(tableId, staffId);
     this.confirmWaiterArrival = (tableId, confirmed) => this.floorOrder.confirmWaiterArrival(tableId, confirmed);
@@ -7129,9 +7422,15 @@ function requirePrimaryOwner(req, res, next) {
 
 // server/routes/authRoutes.ts
 function registerAuthAndStaffRoutes(app2, broadcastState) {
+  const getHwMeta = (req) => {
+    const hardwareId = typeof req.body?.hardwareId === "string" && req.body.hardwareId.trim() || String(req.headers["x-hardware-id"] || "").trim() || void 0;
+    const hardwareLabel = typeof req.body?.hardwareLabel === "string" && req.body.hardwareLabel.trim() || String(req.headers["x-hardware-label"] || "").trim() || void 0;
+    return { hardwareId, hardwareLabel };
+  };
   app2.get("/api/auth/status", (req, res) => {
     const cookies = parseCookies(req);
-    const inspected = store.inspectDeviceCookie(cookies[DEVICE_COOKIE_NAME]);
+    const { hardwareId } = getHwMeta(req);
+    const inspected = store.inspectDeviceCookie(cookies[DEVICE_COOKIE_NAME], hardwareId);
     const guestSafe = store.getGuestSafeState();
     res.json({
       adminPasscodeConfigured: store.isAdminPasscodeConfigured(),
@@ -7179,7 +7478,13 @@ function registerAuthAndStaffRoutes(app2, broadcastState) {
   app2.post("/api/auth/device-session", verifySameOriginOrCustomHeader, (req, res) => {
     const cookies = parseCookies(req);
     const pin = typeof req.body?.pin === "string" ? req.body.pin : void 0;
-    const result = store.authenticateByDeviceCookie(cookies[DEVICE_COOKIE_NAME], pin);
+    const { hardwareId, hardwareLabel } = getHwMeta(req);
+    const result = store.authenticateByDeviceCookie(
+      cookies[DEVICE_COOKIE_NAME],
+      pin,
+      hardwareId,
+      hardwareLabel
+    );
     if (!result.ok) {
       const code = result.status === "pin_required" || result.status === "invalid_pin" ? 401 : result.status === "revoked" || result.status === "pending" ? 403 : 401;
       res.status(code).json({
@@ -7209,7 +7514,8 @@ function registerAuthAndStaffRoutes(app2, broadcastState) {
     const callerAuth = extractBearerVerified(req);
     const callerIsOwner = Boolean(callerAuth && store.isPrimaryOwner(callerAuth.staffId));
     const cookies = parseCookies(req);
-    const deviceCheck = store.inspectDeviceCookie(cookies[DEVICE_COOKIE_NAME]);
+    const { hardwareId } = getHwMeta(req);
+    const deviceCheck = store.inspectDeviceCookie(cookies[DEVICE_COOKIE_NAME], hardwareId);
     const matchingApprovedDevice = deviceCheck.status === "approved" && deviceCheck.device?.staffId === staffId;
     if (!callerIsOwner && staffId !== "st-owner" && !matchingApprovedDevice) {
       res.status(403).json({
@@ -7264,12 +7570,22 @@ function registerAuthAndStaffRoutes(app2, broadcastState) {
       return;
     }
     const ua = String(req.headers["user-agent"] || "").slice(0, 80);
-    const result = store.redeemPairingCode(code, typeof deviceName === "string" ? deviceName : void 0, ua);
+    const { hardwareId, hardwareLabel } = getHwMeta(req);
+    const result = store.redeemPairingCode(
+      code,
+      typeof deviceName === "string" ? deviceName : void 0,
+      ua,
+      hardwareId,
+      hardwareLabel
+    );
     if (!result.ok) {
       res.status(400).json({ error: result.error });
       return;
     }
     setDeviceCookie(res, req, result.cookieToken);
+    for (const oldId of result.replacedDeviceIds) {
+      broadcastState("devices:revoked", { deviceId: oldId, replacedBy: result.device.id });
+    }
     broadcastState("devices:updated", { deviceId: result.device.id, staffId: result.staff.id });
     res.json({
       ok: true,
@@ -7286,10 +7602,13 @@ function registerAuthAndStaffRoutes(app2, broadcastState) {
       return;
     }
     const ua = String(req.headers["user-agent"] || "").slice(0, 80);
+    const { hardwareId, hardwareLabel } = getHwMeta(req);
     const result = store.requestDeviceApproval(
       staffIdentifier.trim(),
       typeof deviceName === "string" ? deviceName : void 0,
-      ua
+      ua,
+      hardwareId,
+      hardwareLabel
     );
     if (!result.ok) {
       res.status(400).json({ error: result.error });
@@ -7300,14 +7619,15 @@ function registerAuthAndStaffRoutes(app2, broadcastState) {
     res.json({ ok: true, device: result.device });
   });
   app2.post("/api/devices/pairing-ticket", requirePrimaryOwner, (req, res) => {
-    const { staffId, deviceName } = req.body || {};
+    const { staffId, deviceName, replaceExisting } = req.body || {};
     if (typeof staffId !== "string" || !staffId.trim()) {
       res.status(400).json({ error: "Target staffId is required." });
       return;
     }
     const result = store.createDevicePairingTicket(
       staffId.trim(),
-      typeof deviceName === "string" ? deviceName : ""
+      typeof deviceName === "string" ? deviceName : "",
+      Boolean(replaceExisting)
     );
     if (!result.ok) {
       res.status(400).json({ error: result.error });
@@ -7326,6 +7646,9 @@ function registerAuthAndStaffRoutes(app2, broadcastState) {
     if (!result.ok) {
       res.status(404).json({ error: result.error });
       return;
+    }
+    for (const oldId of result.replacedDeviceIds) {
+      broadcastState("devices:revoked", { deviceId: oldId, replacedBy: result.device.id });
     }
     broadcastState("devices:updated", { deviceId: result.device.id, status: "approved" });
     res.json({
@@ -7539,6 +7862,58 @@ function registerAuthAndStaffRoutes(app2, broadcastState) {
     broadcastState("attendance:updated", { staffId, action: "leave" });
     res.json({ record: result.record, state: store.getScopedStateForStaff(req.staffId) });
   });
+  app2.post("/api/staff/self-attendance", requireStaffPermission(), (req, res) => {
+    const { action, staffId: requestedStaffId } = req.body || {};
+    if (action !== "in" && action !== "out") {
+      res.status(400).json({ error: 'Valid action ("in" or "out") is required.' });
+      return;
+    }
+    const isOwner = store.isPrimaryOwner(req.staffId);
+    const { hardwareId } = getHwMeta(req);
+    let targetStaffId = req.staffId;
+    if (isOwner) {
+      if (typeof requestedStaffId === "string" && requestedStaffId.trim()) {
+        targetStaffId = requestedStaffId.trim();
+      }
+    } else {
+      if (typeof requestedStaffId === "string" && requestedStaffId.trim() && requestedStaffId.trim() !== req.staffId) {
+        res.status(403).json({
+          error: "Security Alert: Aap kisi doosre staff member ki Hazri ya Chutti nahi laga sakte."
+        });
+        return;
+      }
+      const hwCheck = store.verifyBoundDeviceHardware(req.deviceId, req.staffId, hardwareId);
+      if (!hwCheck.ok) {
+        res.status(403).json({ error: hwCheck.error });
+        return;
+      }
+      const cookies = parseCookies(req);
+      const cookieInspect = store.inspectDeviceCookie(cookies[DEVICE_COOKIE_NAME], hardwareId);
+      if (cookieInspect.status !== "approved" || cookieInspect.device?.id !== req.deviceId || cookieInspect.device?.staffId !== req.staffId) {
+        res.status(403).json({
+          error: "Hardware Device Session invalid. Apne registered mobile par dubara unlock karein."
+        });
+        return;
+      }
+    }
+    const result = store.clockInOutByCodeOrId(targetStaffId, action, "qr_scan");
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    broadcastState("attendance:updated", {
+      staffId: result.staff.id,
+      action: result.action
+    });
+    res.json({
+      ok: true,
+      action: result.action,
+      staff: result.staff,
+      record: result.record,
+      assignedTablesCount: result.assignedTablesCount,
+      state: store.getScopedStateForStaff(req.staffId)
+    });
+  });
   app2.post("/api/chef/scan-card", requireStaffPermission(), (req, res) => {
     const { identifier, chefId, mode } = req.body || {};
     if (typeof identifier !== "string" || !identifier.trim()) {
@@ -7552,6 +7927,14 @@ function registerAuthAndStaffRoutes(app2, broadcastState) {
       return;
     }
     if (!isAdmin) {
+      const { hardwareId } = getHwMeta(req);
+      if (req.deviceId) {
+        const hwCheck = store.verifyBoundDeviceHardware(req.deviceId, req.staffId, hardwareId);
+        if (!hwCheck.ok) {
+          res.status(403).json({ error: hwCheck.error });
+          return;
+        }
+      }
       const cleanId = identifier.trim().toLowerCase();
       const matchesOwn = actingChef.id.toLowerCase() === cleanId || (actingChef.employeeCode || "").toLowerCase() === cleanId;
       if (!matchesOwn) {
@@ -7866,6 +8249,38 @@ function registerFloorKdsMenuRoutes(app2, broadcastState) {
     }
     broadcastState("order:rejected", { orderId: req.params.id });
     res.json({ ok: true, state: store.getScopedStateForStaff(req.staffId) });
+  });
+  app2.post("/api/orders/:id/waiter-pickup", requireStaffPermission(), (req, res) => {
+    const canServe = store.isPrimaryOwner(req.staffId) || store.hasPermission(req.staffId, "floor:manage") || store.hasPermission(req.staffId, "orders:accept") || store.hasPermission(req.staffId, "kds:bump");
+    if (!canServe) {
+      res.status(403).json({ error: "Role cannot mark ready orders picked up / served." });
+      return;
+    }
+    const isAdminOrManager = store.isPrimaryOwner(req.staffId) || store.hasPermission(req.staffId, "menu:edit");
+    const actingWaiterId = isAdminOrManager && typeof req.body?.waiterId === "string" && store.getStaffById(req.body.waiterId) ? req.body.waiterId : req.staffId;
+    const result = store.markOrderPickedUpByWaiter(req.params.id, actingWaiterId);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    broadcastState("order:picked_up", {
+      orderId: result.order.id,
+      tableId: result.order.tableId,
+      waiterId: result.waiterId,
+      waiterName: result.waiterName,
+      fullyServed: result.fullyServed
+    });
+    res.json({
+      ok: true,
+      order: result.order,
+      servedCount: result.servedCount,
+      fullyServed: result.fullyServed,
+      waiterId: result.waiterId,
+      waiterName: result.waiterName,
+      employeeCode: result.employeeCode,
+      tableLabel: result.tableLabel,
+      state: store.getScopedStateForStaff(req.staffId)
+    });
   });
   app2.post("/api/kds/orders/:id/bump", requireStaffPermission("kds:bump"), (req, res) => {
     const station = typeof req.body?.station === "string" ? req.body.station : void 0;

@@ -14,6 +14,12 @@ interface FloorViewProps {
   hasPermission: (p: Permission) => boolean;
   apiCall: ApiCallFn;
   onOpenGuestTable: (tableId: string) => void;
+  alertTarget?: {
+    tableId?: string;
+    orderId?: string;
+    kind?: string;
+    seq: number;
+  } | null;
 }
 
 export const FloorView: React.FC<FloorViewProps> = ({
@@ -21,6 +27,7 @@ export const FloorView: React.FC<FloorViewProps> = ({
   hasPermission,
   apiCall,
   onOpenGuestTable,
+  alertTarget,
 }) => {
   const [selectedTableId, setSelectedTableId] = useState<string | null>(null);
   const [nowTick, setNowTick] = useState(Date.now());
@@ -31,6 +38,17 @@ export const FloorView: React.FC<FloorViewProps> = ({
     const id = window.setInterval(() => setNowTick(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, []);
+
+  useEffect(() => {
+    if (!alertTarget) return;
+    let targetTableId = alertTarget.tableId;
+    if (!targetTableId && alertTarget.orderId) {
+      targetTableId = state.orders.find((o) => o.id === alertTarget.orderId)?.tableId;
+    }
+    if (targetTableId && state.tables.some((t) => t.id === targetTableId)) {
+      setSelectedTableId(targetTableId);
+    }
+  }, [alertTarget?.seq]);
 
   const currency = state.settings.currency;
 
@@ -89,8 +107,10 @@ export const FloorView: React.FC<FloorViewProps> = ({
   const formatTimer = (ms: number | null) => {
     if (!ms) return '00:00';
     const sec = Math.max(0, Math.floor((nowTick - ms) / 1000));
-    const m = Math.floor(sec / 60);
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
     const s = sec % 60;
+    if (h > 0) return `${h}h ${String(m).padStart(2, '0')}m`;
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   };
 

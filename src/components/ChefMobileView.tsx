@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { ApiCallFn } from '../types/api';
 import {
+  AuthorizedDevice,
   DishPrepMode,
   OrderItem,
   Permission,
@@ -36,6 +37,7 @@ interface ChefMobileViewProps {
   apiCall: ApiCallFn;
   initialChefId?: string;
   lockedToStaffId?: string;
+  boundDevice?: AuthorizedDevice | null;
 }
 
 export const ChefMobileView: React.FC<ChefMobileViewProps> = ({
@@ -45,6 +47,7 @@ export const ChefMobileView: React.FC<ChefMobileViewProps> = ({
   apiCall,
   initialChefId,
   lockedToStaffId,
+  boundDevice = null,
 }) => {
   const chefs = useMemo(
     () => state.staff.filter((s) => s.role === 'chef'),
@@ -69,6 +72,7 @@ export const ChefMobileView: React.FC<ChefMobileViewProps> = ({
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [nowTick, setNowTick] = useState(Date.now());
+  const [busyAttendance, setBusyAttendance] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -177,9 +181,9 @@ export const ChefMobileView: React.FC<ChefMobileViewProps> = ({
   }, [state.menu]);
 
   const tableLookup = useMemo(() => {
-    const map: Record<string, { zone: string; label: string }> = {};
+    const map: Record<string, { zone: string; label: string; waiterId: string | null }> = {};
     for (const t of state.tables) {
-      map[t.id] = { zone: t.zone, label: t.label };
+      map[t.id] = { zone: t.zone, label: t.label, waiterId: t.assignedWaiterId };
     }
     return map;
   }, [state.tables]);
@@ -344,6 +348,28 @@ export const ChefMobileView: React.FC<ChefMobileViewProps> = ({
     }
     return list;
   }, [myActiveOrders, menuLookup, staffById]);
+
+  const isOwnerSession = Boolean(
+    activeStaff && activeStaff.id === 'st-owner' && activeStaff.role === 'owner'
+  );
+  const isHardwareLockedSession = Boolean(boundDevice || lockedToStaffId);
+
+  const handleSelfAttendance = async (action: 'in' | 'out') => {
+    if (!selectedChef) return;
+    setBusyAttendance(true);
+    await apiCall(
+      '/api/staff/self-attendance',
+      'POST',
+      {
+        action,
+        staffId: isOwnerSession ? selectedChef.id : undefined,
+      },
+      action === 'in'
+        ? `${selectedChef.name} Hazri lag gayi — Chef Mobile App Active!`
+        : `${selectedChef.name} Checked Out (Chutti).`
+    );
+    setBusyAttendance(false);
+  };
 
   const handleCardScan = async (rawCode: string, mode: 'in' | 'out' = 'in') => {
     const clean = parseScannedCardCode(rawCode);
@@ -670,11 +696,12 @@ export const ChefMobileView: React.FC<ChefMobileViewProps> = ({
 
             <button
               type="button"
-              onClick={() => handleCardScan(selectedChef.employeeCode || selectedChef.id, 'out')}
-              className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold inline-flex items-center gap-1.5 min-h-[40px]"
+              disabled={busyAttendance}
+              onClick={() => handleSelfAttendance('out')}
+              className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold inline-flex items-center gap-1.5 min-h-[40px] disabled:opacity-50"
             >
               <LogOut className="w-3.5 h-3.5" />
-              <span>Scan Card Out (Chutti) · چھٹی</span>
+              <span>{busyAttendance ? 'Marking Out...' : 'Duty Out (Chutti) · چھٹی'}</span>
             </button>
           </div>
         ) : null}
@@ -692,6 +719,9 @@ export const ChefMobileView: React.FC<ChefMobileViewProps> = ({
           stopCamera={stopCamera}
           startCardCameraScan={startCardCameraScan}
           handleCardScan={handleCardScan}
+          isHardwareBound={isHardwareLockedSession}
+          busyHazri={busyAttendance}
+          onSelfHazriIn={() => handleSelfAttendance('in')}
         />
       ) : (
         <div className="space-y-5">
@@ -765,6 +795,7 @@ export const ChefMobileView: React.FC<ChefMobileViewProps> = ({
               filteredMyOrders={filteredMyOrders}
               canBumpKitchen={canBumpKitchen}
               tableLookup={tableLookup}
+              staffById={staffById}
               menuLookup={menuLookup}
               resolveItemChef={resolveItemChef}
               updateItemStage={updateItemStage}

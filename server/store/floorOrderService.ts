@@ -189,6 +189,22 @@ function deductOrderRecipeInventory(
 }
 
 export function createFloorOrderService(ctx: StoreContext) {
+  const syncOrderWaiter = (order: Order, fallbackStaffId?: string) => {
+    if (order.orderType === 'takeaway' || order.orderType === 'delivery') return;
+    const table = ctx.state.tables.find((t) => t.id === order.tableId);
+    const assignedId = table?.assignedWaiterId || order.waiterId || fallbackStaffId || null;
+    const assignedStaff = assignedId ? ctx.getStaffById(assignedId) : undefined;
+    if (assignedStaff) {
+      order.waiterId = assignedStaff.id;
+      order.waiterName = assignedStaff.name;
+      order.waiterEmployeeCode = assignedStaff.employeeCode || null;
+    } else if (!assignedId) {
+      order.waiterId = null;
+      order.waiterName = null;
+      order.waiterEmployeeCode = null;
+    }
+  };
+
   const setKdsTargetMinutes = (minutes: number): number => {
     const clamped = Math.max(2, Math.min(120, Math.round(Number(minutes) || 15)));
     ctx.state.settings.kdsTargetMinutes = clamped;
@@ -228,12 +244,17 @@ export function createFloorOrderService(ctx: StoreContext) {
     if (table.status === 'free') {
       table.status = 'waiting_order';
       table.seatedAt = Date.now();
+      table.vacatedAt = null;
       table.guestCount = Math.max(1, table.guestCount || 2);
       table.guestGroupLabel =
         table.guestGroupLabel === 'Available' ? 'Walk-in Guests' : table.guestGroupLabel;
     } else if (table.status === 'occupied') {
       table.status = 'waiting_order';
     }
+
+    const assignedWaiter = table.assignedWaiterId
+      ? ctx.getStaffById(table.assignedWaiterId)
+      : undefined;
 
     const order: Order = {
       id: `ord-${ctx.state.nextOrderSeq}`,
@@ -247,8 +268,13 @@ export function createFloorOrderService(ctx: StoreContext) {
       status: 'pending_staff',
       createdAt: Date.now(),
       acceptedAt: null,
+      readyAt: null,
+      pickedUpAt: null,
       completedAt: null,
       acceptedByStaffId: null,
+      waiterId: assignedWaiter?.id ?? null,
+      waiterName: assignedWaiter?.name ?? null,
+      waiterEmployeeCode: assignedWaiter?.employeeCode ?? null,
       subtotal: built.subtotal,
       discountTotal: built.discountTotal,
       total: built.subtotal - built.discountTotal,
@@ -291,6 +317,7 @@ export function createFloorOrderService(ctx: StoreContext) {
       order.items.length > 0 && order.items.every((i) => i.status === 'ready' || i.status === 'served');
     order.status = allAlreadyReady ? 'ready' : 'in_kitchen';
     order.acceptedAt = now;
+    order.readyAt = allAlreadyReady ? now : null;
     order.acceptedByStaffId = staffId;
 
     const staffMember = ctx.getStaffById(staffId);
@@ -301,6 +328,7 @@ export function createFloorOrderService(ctx: StoreContext) {
       if (!table.waiterCall.active) table.status = 'occupied';
       if (!table.assignedWaiterId) table.assignedWaiterId = staffId;
     }
+    syncOrderWaiter(order, staffId);
 
     deductOrderRecipeInventory(ctx, order, `${staffMember?.name ?? 'Staff'} (Order ${order.orderNumber})`, now);
     ctx.schedulePersist();
@@ -353,15 +381,21 @@ export function createFloorOrderService(ctx: StoreContext) {
       }
     }
 
+    const now = Date.now();
     const allServed = order.items.every((i) => i.status === 'served');
     const allReadyOrServed = order.items.every((i) => i.status === 'ready' || i.status === 'served');
+    syncOrderWaiter(order);
     if (allServed) {
       order.status = 'served';
-      order.completedAt = order.completedAt || Date.now();
+      order.readyAt = order.readyAt || now;
+      order.pickedUpAt = order.pickedUpAt || now;
+      order.completedAt = order.completedAt || now;
     } else if (allReadyOrServed) {
       order.status = 'ready';
+      order.readyAt = order.readyAt || now;
     } else {
       order.status = 'in_kitchen';
+      order.readyAt = null;
     }
 
     ctx.schedulePersist();
@@ -435,16 +469,104 @@ export function createFloorOrderService(ctx: StoreContext) {
       }
     }
 
+    const now = Date.now();
     const allServed = order.items.every((i) => i.status === 'served');
     const allReady = order.items.every((i) => i.status === 'ready' || i.status === 'served');
+    syncOrderWaiter(order);
     if (allServed) {
       order.status = 'served';
-      order.completedAt = order.completedAt || Date.now();
+      order.readyAt = order.readyAt || now;
+      order.pickedUpAt = order.pickedUpAt || now;
+      order.completedAt = order.completedAt || now;
     } else if (allReady) {
       order.status = 'ready';
+      order.readyAt = order.readyAt || now;
     }
     ctx.schedulePersist();
     return true;
+  };
+
+  const markOrderPickedUpByWaiter = (
+    orderId: string,
+    staffId: string
+  ):
+    | {
+        ok: true;
+        order: Order;
+        servedCount: number;
+        fullyServed: boolean;
+        waiterId: string;
+        waiterName: string;
+        employeeCode: string;
+        tableLabel: string;
+      }
+    | { ok: false; status: number; error: string } => {
+    const order = ctx.state.orders.find((o) => o.id === orderId);
+    if (!order) return { ok: false, status: 404, error: 'Order not found.' };
+    if (order.status === 'rejected' || order.status === 'served') {
+      return { ok: false, status: 400, error: 'Order is already completed or closed.' };
+    }
+
+    const readyItems = order.items.filter((i) => i.status === 'ready');
+    const fallbackUnserved = order.status === 'ready' ? order.items.filter((i) => i.status !== 'served') : [];
+    const toServe = readyItems.length > 0 ? readyItems : fallbackUnserved;
+
+    if (toServe.length === 0) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'No ready dishes waiting for pickup on this order yet.',
+      };
+    }
+
+    const now = Date.now();
+    const actingStaff = ctx.getStaffById(staffId);
+    const table = ctx.state.tables.find((t) => t.id === order.tableId);
+
+    for (const item of toServe) {
+      item.status = 'served';
+      item.preparedAt = item.preparedAt || now;
+    }
+
+    if (table && !table.assignedWaiterId && actingStaff?.role === 'waiter') {
+      table.assignedWaiterId = actingStaff.id;
+    }
+    syncOrderWaiter(order, staffId);
+
+    const waiterId = actingStaff?.id || order.waiterId || staffId;
+    const waiterName = actingStaff?.name || order.waiterName || 'Waiter';
+    const employeeCode = actingStaff?.employeeCode || order.waiterEmployeeCode || waiterId.toUpperCase();
+
+    order.servedByWaiterId = waiterId;
+    order.servedByWaiterName = waiterName;
+    order.servedByEmployeeCode = employeeCode;
+    order.pickedUpAt = now;
+
+    const fullyServed = order.items.every((i) => i.status === 'served');
+    if (fullyServed) {
+      order.status = 'served';
+      order.readyAt = order.readyAt || now;
+      order.completedAt = order.completedAt || now;
+    }
+
+    if (table && table.status === 'waiting_order') {
+      const stillPending = ctx.state.orders.some(
+        (o) => o.tableId === table.id && o.sessionId === table.currentSessionId && o.status === 'pending_staff'
+      );
+      if (!stillPending) table.status = 'occupied';
+    }
+
+    ctx.schedulePersist();
+    return {
+      ok: true,
+      order,
+      servedCount: toServe.length,
+      fullyServed,
+      waiterId,
+      waiterName,
+      employeeCode,
+      tableLabel: order.tableLabel || order.tableId,
+    };
   };
 
   const callWaiter = (tableId: string, reason?: string): boolean => {
@@ -603,6 +725,18 @@ export function createFloorOrderService(ctx: StoreContext) {
       }
     }
     if (count === 0) return { ok: false, error: 'No matching tables found to scan/claim.' };
+    for (const ord of ctx.state.orders) {
+      if (
+        set.has(ord.tableId) &&
+        ord.orderType !== 'takeaway' &&
+        ord.orderType !== 'delivery' &&
+        (ord.status === 'pending_staff' || ord.status === 'in_kitchen' || ord.status === 'ready')
+      ) {
+        ord.waiterId = staff.id;
+        ord.waiterName = staff.name;
+        ord.waiterEmployeeCode = staff.employeeCode || null;
+      }
+    }
     ctx.schedulePersist();
     return { ok: true, count };
   };
@@ -622,7 +756,22 @@ export function createFloorOrderService(ctx: StoreContext) {
   ): boolean => {
     const table = ctx.state.tables.find((t) => t.id === tableId);
     if (!table) return false;
-    if (patch.assignedWaiterId !== undefined) table.assignedWaiterId = patch.assignedWaiterId;
+    if (patch.assignedWaiterId !== undefined) {
+      table.assignedWaiterId = patch.assignedWaiterId;
+      const wStaff = patch.assignedWaiterId ? ctx.getStaffById(patch.assignedWaiterId) : undefined;
+      for (const ord of ctx.state.orders) {
+        if (
+          ord.tableId === table.id &&
+          ord.orderType !== 'takeaway' &&
+          ord.orderType !== 'delivery' &&
+          (ord.status === 'pending_staff' || ord.status === 'in_kitchen' || ord.status === 'ready')
+        ) {
+          ord.waiterId = wStaff?.id ?? null;
+          ord.waiterName = wStaff?.name ?? null;
+          ord.waiterEmployeeCode = wStaff?.employeeCode ?? null;
+        }
+      }
+    }
     if (patch.guestCount !== undefined) table.guestCount = Math.max(0, patch.guestCount);
     if (patch.guestGroupLabel !== undefined) table.guestGroupLabel = patch.guestGroupLabel;
     if (typeof patch.guestAccessLocked === 'boolean') {
@@ -638,8 +787,10 @@ export function createFloorOrderService(ctx: StoreContext) {
     }
     if (typeof patch.label === 'string' && patch.label.trim()) table.label = patch.label.trim();
     if (patch.status === 'free') {
+      const wasOccupied = table.status !== 'free';
       table.status = 'free';
       table.seatedAt = null;
+      table.vacatedAt = wasOccupied ? Date.now() : table.vacatedAt || Date.now();
       table.guestCount = 0;
       table.guestGroupLabel = 'Available';
       table.waiterCall = { active: false, reason: '', requestedAt: null, arrived: false, arrivedAt: null };
@@ -654,6 +805,7 @@ export function createFloorOrderService(ctx: StoreContext) {
       const wasFree = table.status === 'free';
       table.status = 'occupied';
       table.seatedAt = table.seatedAt || Date.now();
+      table.vacatedAt = null;
       if (table.guestCount === 0) table.guestCount = 2;
       if (table.guestGroupLabel === 'Available') table.guestGroupLabel = 'Walk-in Guests';
       if (wasFree) {
@@ -685,6 +837,7 @@ export function createFloorOrderService(ctx: StoreContext) {
       guestCount: 0,
       guestGroupLabel: 'Available',
       seatedAt: null,
+      vacatedAt: Date.now(),
       qrActive: true,
       currentSessionId: `sess-${id.toLowerCase()}-${Date.now().toString(36)}`,
       tablePin: generateTablePin(),
@@ -823,6 +976,7 @@ export function createFloorOrderService(ctx: StoreContext) {
             guestCount: 0,
             guestGroupLabel: 'Available',
             seatedAt: null,
+            vacatedAt: Date.now(),
             qrActive: true,
             currentSessionId: `sess-t${num}-1`,
             tablePin: generateTablePin(),
@@ -884,6 +1038,7 @@ export function createFloorOrderService(ctx: StoreContext) {
     if (toTable.status === 'free') {
       toTable.status = fromTable.status === 'waiting_order' ? 'waiting_order' : 'occupied';
       toTable.seatedAt = fromTable.seatedAt || Date.now();
+      toTable.vacatedAt = null;
       toTable.guestCount = Math.max(1, fromTable.guestCount || 2);
       toTable.guestGroupLabel = fromTable.guestGroupLabel || 'Transferred Party';
       toTable.assignedWaiterId = toTable.assignedWaiterId || fromTable.assignedWaiterId;
@@ -903,6 +1058,7 @@ export function createFloorOrderService(ctx: StoreContext) {
 
     fromTable.status = 'free';
     fromTable.seatedAt = null;
+    fromTable.vacatedAt = Date.now();
     fromTable.guestCount = 0;
     fromTable.guestGroupLabel = 'Available';
     fromTable.waiterCall = { active: false, reason: '', requestedAt: null, arrived: false, arrivedAt: null };
@@ -974,6 +1130,8 @@ export function createFloorOrderService(ctx: StoreContext) {
       status: allPreMade ? 'ready' : 'in_kitchen',
       createdAt: now,
       acceptedAt: now,
+      readyAt: allPreMade ? now : null,
+      pickedUpAt: null,
       completedAt: allPreMade ? now : null,
       acceptedByStaffId: input.staffId,
       subtotal: built.subtotal,
@@ -1189,6 +1347,7 @@ export function createFloorOrderService(ctx: StoreContext) {
     if (table.status === 'free') {
       table.status = 'occupied';
       table.seatedAt = Date.now();
+      table.vacatedAt = null;
       table.guestCount = Math.max(1, table.guestCount || 2);
       table.guestGroupLabel =
         table.guestGroupLabel === 'Available' ? 'Walk-in Guests' : table.guestGroupLabel;
@@ -1240,6 +1399,7 @@ export function createFloorOrderService(ctx: StoreContext) {
       if (table.status === 'free') {
         table.status = 'occupied';
         table.seatedAt = Date.now();
+        table.vacatedAt = null;
         table.guestCount = table.guestCheckInRequest?.guestCount || Math.max(1, table.guestCount || 2);
         table.guestGroupLabel =
           table.guestGroupLabel === 'Available' ? 'Walk-in Guests' : table.guestGroupLabel;
@@ -1305,6 +1465,7 @@ export function createFloorOrderService(ctx: StoreContext) {
       if (table.status === 'free') {
         table.status = 'occupied';
         table.seatedAt = Date.now();
+        table.vacatedAt = null;
         table.guestCount = Math.max(1, table.guestCount || 2);
         table.guestGroupLabel = 'Walk-in Guests';
       }
@@ -1353,6 +1514,7 @@ export function createFloorOrderService(ctx: StoreContext) {
     advanceOrderItemStatus,
     assignOrderItemChef,
     bumpOrderTicket,
+    markOrderPickedUpByWaiter,
     callWaiter,
     markWaiterArrived,
     confirmWaiterArrival,

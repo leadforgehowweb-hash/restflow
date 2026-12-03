@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { AuthBootstrapStatus } from '../hooks/useRestaurantSocket';
 import { ROLE_LABELS, StaffMember } from '../types/restaurant';
+import { getDevicePlatformLabel } from '../utils/deviceHardware';
 
 interface SecurityGateViewProps {
   brandName: string;
@@ -61,7 +62,7 @@ export const SecurityGateView: React.FC<SecurityGateViewProps> = ({
   const [devicePin, setDevicePin] = useState('');
   const [showDevicePin, setShowDevicePin] = useState(false);
   const [pairCode, setPairCode] = useState(initialPairCode);
-  const [deviceName, setDeviceName] = useState('Staff Mobile');
+  const [deviceName, setDeviceName] = useState(() => getDevicePlatformLabel() || 'Staff Mobile');
   const [staffIdentifier, setStaffIdentifier] = useState(initialStaffHint);
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -241,11 +242,38 @@ export const SecurityGateView: React.FC<SecurityGateViewProps> = ({
                   <div className="bg-rose-50 border border-rose-300 rounded-xl p-4 space-y-1">
                     <div className="flex items-center gap-2 text-rose-900 font-extrabold text-sm">
                       <ShieldAlert className="w-4 h-4 shrink-0" />
-                      <span>Device Blocked / Revoked · موبائل بند کر دیا گیا</span>
+                      <span>Device Blocked / Replaced · موبائل بند یا تبدیل ہو گیا</span>
                     </div>
-                    <p className="text-xs text-rose-800">
-                      Primary Owner ne is phone ki access band kar di hai. Dobara access ke liye naya Pairing Code hasil karein.
+                    <p className="text-xs text-rose-800 leading-relaxed">
+                      Primary Owner ne is phone ki access band kar di hai ya naya phone register kar dia hai. Purana sara record mehfooz hai — naye phone ke liye Owner se 1-Time Pairing QR lein.
                     </p>
+                  </div>
+                )}
+
+                {initialPairCode && authStatus.deviceStatus !== 'approved' && (
+                  <div className="bg-emerald-50 border-2 border-emerald-400 rounded-xl p-4 space-y-2.5">
+                    <div className="flex items-center gap-2 text-emerald-900 font-extrabold text-xs">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span>QR Code Scanned · 1-Tap Connect &amp; Hardware Lock</span>
+                    </div>
+                    <p className="text-[11px] text-emerald-900 leading-relaxed">
+                      Code <strong className="font-mono">{pairCode}</strong> ready hai! Neeche button dabayein — yeh phone sirf aap ke account ke sath hardware-lock ho jaye ga, aur rozana aap khud apni Hazri aur Chutti laga sakein ge.
+                    </p>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        onPairDevice(
+                          pairCode.trim().toUpperCase(),
+                          deviceName.trim() || getDevicePlatformLabel() || 'Staff Mobile'
+                        )
+                      }
+                      className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold shadow-xs disabled:opacity-50"
+                    >
+                      {busy
+                        ? 'Connecting & Hardware Locking...'
+                        : 'Confirm & Hardware-Lock My Mobile Now'}
+                    </button>
                   </div>
                 )}
 
@@ -322,7 +350,7 @@ export const SecurityGateView: React.FC<SecurityGateViewProps> = ({
                         <span className="text-[10px] font-bold text-[#8B1E3F]">1-Time Key</span>
                       </div>
                       <p className="text-[11px] text-gray-600">
-                        Malik (Owner) se apne naam ka 1-Time Pairing Code lein ya QR scan karein. Yeh phone sirf aap ke account ke sath lock ho jaye ga.
+                        Malik (Owner) se apne naam ka 1-Time Pairing Code lein ya QR scan karein. Single-Phone Hardware Lock ki wajah se aap ke ilawa koi aur is account me nahi ghus sake ga.
                       </p>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         <input

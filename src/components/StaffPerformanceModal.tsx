@@ -1,10 +1,11 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Award,
   Banknote,
   CheckCircle2,
   ChefHat,
   Clock,
+  Copy,
   CreditCard,
   Edit3,
   Gift,
@@ -13,23 +14,31 @@ import {
   MessageSquare,
   Phone,
   PhoneCall,
+  QrCode,
+  RefreshCw,
   Scissors,
+  ShieldCheck,
+  Smartphone,
   Star,
   UtensilsCrossed,
   Wallet,
   X,
 } from 'lucide-react';
+import { ApiCallFn } from '../types/api';
 import { PublicRestaurantState, ROLE_LABELS, StaffMember } from '../types/restaurant';
 import { computeChefRecord } from '../utils/chefRecords';
 import {
   computeStaffPerformance,
   formatMinutesAsHours,
 } from '../utils/staffPerformance';
+import { QrCodeSvg } from './QrCodeSvg';
 
 interface StaffPerformanceModalProps {
   staff: StaffMember | null;
   state: PublicRestaurantState;
   nowTick?: number;
+  canManageRbac?: boolean;
+  apiCall?: ApiCallFn;
   onClose: () => void;
   onOpenIdCard?: (st: StaffMember) => void;
   onOpenEditBio?: (st: StaffMember) => void;
@@ -39,11 +48,54 @@ export const StaffPerformanceModal: React.FC<StaffPerformanceModalProps> = ({
   staff,
   state,
   nowTick = Date.now(),
+  canManageRbac = false,
+  apiCall,
   onClose,
   onOpenIdCard,
   onOpenEditBio,
 }) => {
+  const [deviceLabelInput, setDeviceLabelInput] = useState('');
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [busyDevice, setBusyDevice] = useState(false);
+
   if (!staff) return null;
+
+  const approvedDevice = (state.authorizedDevices || []).find(
+    (d) => d.staffId === staff.id && d.status === 'approved'
+  );
+  const pendingDevice = (state.authorizedDevices || []).find(
+    (d) => d.staffId === staff.id && d.status === 'pending'
+  );
+  const activeTicket = (state.devicePairingTickets || []).find(
+    (t) => t.staffId === staff.id && t.expiresAt > nowTick
+  );
+  const replacedDevicesCount = (state.authorizedDevices || []).filter(
+    (d) => d.staffId === staff.id && d.status === 'revoked'
+  ).length;
+
+  const handleGeneratePairing = async (replaceExisting = false) => {
+    if (!apiCall) return;
+    setBusyDevice(true);
+    await apiCall(
+      '/api/devices/pairing-ticket',
+      'POST',
+      {
+        staffId: staff.id,
+        deviceName: deviceLabelInput.trim() || `${staff.name} Mobile`,
+        replaceExisting,
+      },
+      replaceExisting
+        ? `Phone Swap QR created for ${staff.name} — old data remains 100% saved!`
+        : `Mobile Connect QR & Code created for ${staff.name}!`
+    );
+    setBusyDevice(false);
+  };
+
+  const pairUrl = activeTicket
+    ? `${window.location.origin}/?mode=${
+        staff.role === 'chef' ? 'chef' : 'waiter'
+      }&pairCode=${encodeURIComponent(activeTicket.code)}`
+    : '';
 
   const perf = computeStaffPerformance(staff, state, nowTick);
   const isFemale = staff.gender === 'female';
@@ -212,6 +264,213 @@ export const StaffPerformanceModal: React.FC<StaffPerformanceModalProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Mobile Connect, Single-Phone Hardware Lock & Data-Safe Swap Panel */}
+        {canManageRbac && apiCall && staff.role !== 'owner' && (
+          <div className="bg-slate-50 border-2 border-[#8B1E3F]/25 rounded-2xl p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-xl bg-[#8B1E3F] text-white flex items-center justify-center shrink-0">
+                  <Smartphone className="w-4 h-4" />
+                </div>
+                <div>
+                  <h4 className="text-xs sm:text-sm font-extrabold text-gray-900">
+                    Mobile Connect &amp; Hardware Lock · موبائل لنک اور ہارڈویئر لاک
+                  </h4>
+                  <p className="text-[11px] text-gray-600">
+                    1-time link ke baad {staff.name} khud apni rozana Hazri (IN) &amp; Chutti (OUT) laga sakein ge — kisi aur phone par login nahi khule ga.
+                  </p>
+                </div>
+              </div>
+
+              {approvedDevice ? (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-900 border border-emerald-300 text-[11px] font-extrabold">
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>Hardware Locked · 1 Phone Active</span>
+                </span>
+              ) : pendingDevice ? (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-100 text-amber-900 border border-amber-300 text-[11px] font-extrabold">
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>Pending Owner Approval</span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 text-amber-900 border border-amber-200 text-[11px] font-bold">
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>No Mobile Connected Yet</span>
+                </span>
+              )}
+            </div>
+
+            {pendingDevice && (
+              <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div>
+                  <div className="font-extrabold text-amber-950">
+                    Pending Request: {pendingDevice.deviceName}
+                  </div>
+                  <div className="text-[11px] text-amber-800">
+                    {pendingDevice.hardwareLabel || pendingDevice.userAgentShort || 'Mobile Browser'}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={busyDevice}
+                    onClick={async () => {
+                      setBusyDevice(true);
+                      await apiCall(
+                        `/api/devices/${pendingDevice.id}/approve`,
+                        'POST',
+                        {},
+                        `${staff.name} mobile approved & hardware-locked!`
+                      );
+                      setBusyDevice(false);
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold"
+                  >
+                    Approve &amp; Lock
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyDevice}
+                    onClick={async () => {
+                      setBusyDevice(true);
+                      await apiCall(
+                        `/api/devices/${pendingDevice.id}/revoke`,
+                        'POST',
+                        {},
+                        'Request blocked.'
+                      );
+                      setBusyDevice(false);
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold"
+                  >
+                    Block
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {approvedDevice && (
+              <div className="bg-white border border-emerald-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="space-y-0.5 min-w-0">
+                  <div className="font-extrabold text-gray-900 flex flex-wrap items-center gap-2">
+                    <span>Connected Phone: {approvedDevice.deviceName}</span>
+                    {approvedDevice.hardwareBound && (
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-mono font-bold">
+                        HW-LOCKED
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[11px] text-gray-600">
+                    Device Signature:{' '}
+                    <strong>{approvedDevice.hardwareLabel || approvedDevice.userAgentShort || 'Bound Phone'}</strong>
+                    {replacedDevicesCount > 0 ? ` · Previous phones replaced: ${replacedDevicesCount}` : ''}
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={busyDevice}
+                    onClick={() => handleGeneratePairing(true)}
+                    className="px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-extrabold inline-flex items-center gap-1.5"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Change / Replace Mobile (Data Safe)</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyDevice}
+                    onClick={async () => {
+                      setBusyDevice(true);
+                      await apiCall(
+                        `/api/devices/${approvedDevice.id}/revoke`,
+                        'POST',
+                        {},
+                        `${approvedDevice.deviceName} blocked. All Hazri & salary data stays saved.`
+                      );
+                      setBusyDevice(false);
+                    }}
+                    className="px-3 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-800 font-bold"
+                  >
+                    Block Phone
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {!approvedDevice && !activeTicket && (
+              <div className="bg-white border border-gray-200 rounded-xl p-3 flex flex-wrap items-center gap-2 text-xs">
+                <input
+                  value={deviceLabelInput}
+                  onChange={(e) => setDeviceLabelInput(e.target.value)}
+                  placeholder={`Phone name (e.g. ${staff.name} Mobile)`}
+                  className="flex-1 min-w-[180px] border border-gray-200 rounded-lg px-3 py-2 bg-gray-50"
+                />
+                <button
+                  type="button"
+                  disabled={busyDevice}
+                  onClick={() => handleGeneratePairing(false)}
+                  className="px-4 py-2 rounded-xl bg-[#8B1E3F] hover:bg-[#731834] text-white font-extrabold inline-flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <QrCode className="w-4 h-4" />
+                  <span>Generate Connect QR &amp; Code · موبائل کنیکٹ کریں</span>
+                </button>
+              </div>
+            )}
+
+            {activeTicket && (
+              <div className="bg-white border-2 border-emerald-300 rounded-xl p-3.5 flex flex-wrap items-center gap-4">
+                <QrCodeSvg
+                  value={pairUrl}
+                  size={104}
+                  className="rounded-lg border border-gray-200 p-1 bg-white shrink-0"
+                />
+                <div className="flex-1 min-w-[220px] space-y-1.5 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-extrabold text-gray-900">
+                      {activeTicket.replaceExisting
+                        ? 'Phone Swap QR Ready (Old Data 100% Safe)'
+                        : '1-Time Mobile Connect QR Ready'}
+                    </span>
+                    <span className="font-mono text-sm font-black px-2 py-0.5 rounded bg-[#8B1E3F] text-white tracking-wider">
+                      {activeTicket.code}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-gray-600 leading-relaxed">
+                    <strong>Tarika:</strong> {staff.name} ke phone ke camera se yeh QR scan karein ya neeche link bhejein. Connect hote hi sirf unka yehi mobile hardware-lock ho jaye ga aur purana sara Hazri/Salary/Reviews data mehfooz rahe ga.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(pairUrl).catch(() => {});
+                        setCopiedLink(true);
+                        setTimeout(() => setCopiedLink(false), 2500);
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-gray-900 hover:bg-gray-800 text-white text-[11px] font-bold inline-flex items-center gap-1.5"
+                    >
+                      <Copy className="w-3 h-3" />
+                      <span>{copiedLink ? 'Link Copied!' : 'Copy Phone Connect Link'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyDevice}
+                      onClick={() => handleGeneratePairing(Boolean(approvedDevice))}
+                      className="px-3 py-1.5 rounded-lg border border-gray-200 hover:bg-gray-50 text-gray-700 text-[11px] font-bold inline-flex items-center gap-1"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      <span>New Code</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="text-[11px] text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 font-medium">
+              <strong>Data Safe Guarantee:</strong> Mobile tabdeel karne par purana phone foran band ho jata hai, lekin {staff.name} ({staff.employeeCode || staff.id}) ki saari purani Hazri, Salary, Advance, Reward aur {perf.totalPct}% record 100% mehfooz rehta hai.
+            </div>
+          </div>
+        )}
 
         {/* All Individual Percentages Breakdown */}
         <div className="bg-gray-50 border border-gray-200 rounded-xl p-4 space-y-3">

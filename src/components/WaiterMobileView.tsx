@@ -1,7 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, Lock, QrCode, Star, Upload } from 'lucide-react';
+import { CheckCircle2, Lock, LogOut, QrCode, ShieldCheck, Star, Upload } from 'lucide-react';
 import { ApiCallFn } from '../types/api';
-import { Permission, PublicRestaurantState, StaffMember } from '../types/restaurant';
+import {
+  AuthorizedDevice,
+  Permission,
+  PublicRestaurantState,
+  StaffMember,
+} from '../types/restaurant';
 import { QrCodeSvg } from './QrCodeSvg';
 import { WaiterAlertsPanel } from './waiter/WaiterAlertsPanel';
 import { parseScannedTableId } from './waiter/waiterHelpers';
@@ -15,6 +20,7 @@ interface WaiterMobileViewProps {
   apiCall: ApiCallFn;
   initialWaiterId?: string;
   lockedToStaffId?: string;
+  boundDevice?: AuthorizedDevice | null;
 }
 
 export const WaiterMobileView: React.FC<WaiterMobileViewProps> = ({
@@ -24,6 +30,7 @@ export const WaiterMobileView: React.FC<WaiterMobileViewProps> = ({
   apiCall,
   initialWaiterId,
   lockedToStaffId,
+  boundDevice = null,
 }) => {
   const waiters = useMemo(
     () =>
@@ -51,6 +58,8 @@ export const WaiterMobileView: React.FC<WaiterMobileViewProps> = ({
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [nowTick, setNowTick] = useState(Date.now());
   const [showWaiterQr, setShowWaiterQr] = useState(false);
+  const [busyAttendance, setBusyAttendance] = useState(false);
+  const [confirmChuttiOut, setConfirmChuttiOut] = useState(false);
   const [lastAcceptedDispatch, setLastAcceptedDispatch] = useState<{
     tableId: string;
     tableLabel: string;
@@ -130,6 +139,33 @@ export const WaiterMobileView: React.FC<WaiterMobileViewProps> = ({
   }, [state.attendanceRecords, selectedWaiter, todayKey]);
 
   const isDutyActive = Boolean(activeAttendanceToday && selectedWaiter?.shiftStatus === 'on_duty');
+
+  const isOwnerSession = Boolean(activeStaff && activeStaff.id === 'st-owner' && activeStaff.role === 'owner');
+  const isHardwareLockedSession = Boolean(boundDevice || lockedToStaffId);
+
+  const handleSelfAttendance = async (action: 'in' | 'out') => {
+    if (!selectedWaiter) return;
+    setBusyAttendance(true);
+    await apiCall(
+      '/api/staff/self-attendance',
+      'POST',
+      {
+        action,
+        staffId: isOwnerSession ? selectedWaiter.id : undefined,
+      },
+      action === 'in'
+        ? `${selectedWaiter.name} — Hazri (Duty IN) lag gayi aur tables active ho gayein!`
+        : `${selectedWaiter.name} — Chutti (Duty OUT) record ho gayi!`
+    );
+    setBusyAttendance(false);
+    setConfirmChuttiOut(false);
+  };
+
+  useEffect(() => {
+    if (!confirmChuttiOut) return;
+    const t = window.setTimeout(() => setConfirmChuttiOut(false), 6000);
+    return () => window.clearTimeout(t);
+  }, [confirmChuttiOut]);
 
   const handleWaiterSelfPhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -297,6 +333,56 @@ export const WaiterMobileView: React.FC<WaiterMobileViewProps> = ({
     );
   }, [state.orders, myTables, state.tables]);
 
+  const tablesById = useMemo(() => {
+    const map: Record<string, (typeof state.tables)[number]> = {};
+    for (const t of state.tables) map[t.id] = t;
+    return map;
+  }, [state.tables]);
+
+  const staffById = useMemo(() => {
+    const map: Record<string, StaffMember> = {};
+    for (const s of state.staff) map[s.id] = s;
+    return map;
+  }, [state.staff]);
+
+  const readyForPickupOrders = useMemo(() => {
+    return state.orders
+      .filter((o) => {
+        if (
+          o.orderType === 'takeaway' ||
+          o.orderType === 'delivery' ||
+          o.tableId === 'TAKEAWAY' ||
+          o.tableId === 'DELIVERY'
+        ) {
+          return false;
+        }
+        return (
+          o.status === 'ready' ||
+          (o.status === 'in_kitchen' && o.items.some((i) => i.status === 'ready'))
+        );
+      })
+      .sort((a, b) => {
+        const aOwner = a.waiterId || tablesById[a.tableId]?.assignedWaiterId || null;
+        const bOwner = b.waiterId || tablesById[b.tableId]?.assignedWaiterId || null;
+        const aMine = aOwner === selectedWaiter?.id ? 0 : !aOwner ? 1 : 2;
+        const bMine = bOwner === selectedWaiter?.id ? 0 : !bOwner ? 1 : 2;
+        if (aMine !== bMine) return aMine - bMine;
+        const aFull = a.status === 'ready' ? 0 : 1;
+        const bFull = b.status === 'ready' ? 0 : 1;
+        if (aFull !== bFull) return aFull - bFull;
+        return (a.readyAt || a.acceptedAt || a.createdAt) - (b.readyAt || b.acceptedAt || b.createdAt);
+      });
+  }, [state.orders, tablesById, selectedWaiter?.id]);
+
+  const myReadyPickupsCount = useMemo(
+    () =>
+      readyForPickupOrders.filter((o) => {
+        const owner = o.waiterId || tablesById[o.tableId]?.assignedWaiterId || null;
+        return owner === selectedWaiter?.id || !owner;
+      }).length,
+    [readyForPickupOrders, tablesById, selectedWaiter?.id]
+  );
+
   const pendingCheckInTables = useMemo(
     () =>
       state.tables
@@ -444,7 +530,21 @@ export const WaiterMobileView: React.FC<WaiterMobileViewProps> = ({
         </div>
 
         {/* Waiter Stats Strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-1">
+          <div
+            className={`rounded-xl p-3 border ${
+              myReadyPickupsCount > 0
+                ? 'bg-emerald-50 border-emerald-300'
+                : 'bg-gray-50 border-gray-200'
+            }`}
+          >
+            <div className="text-[11px] text-emerald-900 font-semibold">
+              Kitchen Ready · پک اپ تیار
+            </div>
+            <div className="text-xl font-bold font-mono tabular-nums text-emerald-700 mt-0.5">
+              {myReadyPickupsCount}
+            </div>
+          </div>
           <div className="bg-gray-50 border border-gray-200 rounded-xl p-3">
             <div className="text-[11px] text-gray-500">Scanned Tables · میری ٹیبلز</div>
             <div className="text-xl font-bold font-mono tabular-nums text-gray-900 mt-0.5">
@@ -466,7 +566,7 @@ export const WaiterMobileView: React.FC<WaiterMobileViewProps> = ({
               {selectedWaiter?.avgResponseSec || 15}s
             </div>
           </div>
-          <div className="bg-gray-50 border border-gray-200 rounded-xl p-3">
+          <div className="bg-gray-50 border border-gray-200 rounded-xl p-3 col-span-2 sm:col-span-1">
             <div className="text-[11px] text-gray-500">Guest Reviews · ریویوز کی گنتی</div>
             <div className="text-xl font-bold font-mono tabular-nums text-[#8B1E3F] mt-0.5 flex items-center gap-1.5">
               <span>{myMetrics.reviewsCount}</span>
@@ -525,8 +625,37 @@ export const WaiterMobileView: React.FC<WaiterMobileViewProps> = ({
                 {selectedWaiter?.assignedDutyNote ? ` — ${selectedWaiter.assignedDutyNote}` : ''}
               </div>
             </div>
-            <div className="text-xs font-mono font-bold text-emerald-900 bg-white border border-emerald-200 rounded-lg px-3 py-1.5">
-              Chutti Time: {selectedWaiter?.dutyOutTime || '18:00'}
+            <div className="flex flex-wrap items-center gap-2">
+              {isHardwareLockedSession && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-900 bg-white border border-emerald-200 rounded-lg px-2.5 py-1.5">
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>HW Locked</span>
+                </span>
+              )}
+              <div className="text-xs font-mono font-bold text-emerald-900 bg-white border border-emerald-200 rounded-lg px-3 py-1.5">
+                Chutti Time: {selectedWaiter?.dutyOutTime || '18:00'}
+              </div>
+              {confirmChuttiOut ? (
+                <button
+                  type="button"
+                  disabled={busyAttendance}
+                  onClick={() => handleSelfAttendance('out')}
+                  className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold inline-flex items-center gap-1.5 min-h-[38px]"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>{busyAttendance ? 'Marking Out...' : 'Confirm Chutti Out? · پکا چھٹی کریں'}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busyAttendance}
+                  onClick={() => setConfirmChuttiOut(true)}
+                  className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold inline-flex items-center gap-1.5 min-h-[38px]"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Duty Out (Chutti) · چھٹی</span>
+                </button>
+              )}
             </div>
           </div>
         ) : null}
@@ -537,6 +666,10 @@ export const WaiterMobileView: React.FC<WaiterMobileViewProps> = ({
           selectedWaiter={selectedWaiter}
           latestAttendanceToday={latestAttendanceToday}
           waiterAppUrl={waiterAppUrl}
+          isOwnerPreview={isOwnerSession && !lockedToStaffId}
+          isHardwareBound={isHardwareLockedSession}
+          busyHazri={busyAttendance}
+          onSelfHazriIn={() => handleSelfAttendance('in')}
         />
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
@@ -548,6 +681,9 @@ export const WaiterMobileView: React.FC<WaiterMobileViewProps> = ({
             allBroadcastAlerts={allBroadcastAlerts}
             awaitingGuestConfirm={awaitingGuestConfirm}
             myPendingOrders={myPendingOrders}
+            readyPickups={readyForPickupOrders}
+            tablesById={tablesById}
+            staffById={staffById}
             pendingCheckInTables={pendingCheckInTables}
             guestMessages={state.guestMessages}
             lastAcceptedDispatch={lastAcceptedDispatch}

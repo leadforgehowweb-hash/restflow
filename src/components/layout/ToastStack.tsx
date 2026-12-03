@@ -1,20 +1,38 @@
 import React from 'react';
 import { BellRing, CheckCircle2, Info, MessageSquare, Smartphone, XCircle } from 'lucide-react';
+import type { ToastMessage, ToastTarget } from '../../hooks/useRestaurantSocket';
 
 export type ToastTone = 'success' | 'error' | 'info' | 'mobile';
 
 export const ToastStack: React.FC<{
-  toasts: { id: string; tone: ToastTone; text: string }[];
-}> = ({ toasts }) => {
+  toasts: ToastMessage[];
+  onSelectToast?: (target: ToastTarget) => void;
+}> = ({ toasts, onSelectToast }) => {
   if (toasts.length === 0) return null;
   return (
     <div className="fixed bottom-4 right-4 z-50 space-y-2 max-w-sm pointer-events-none">
       {toasts.map((t) => {
         const isMessage = t.text.toLowerCase().includes('message');
+        const clickable = Boolean(t.target && onSelectToast);
         return (
           <div
             key={t.id}
+            role={clickable ? 'button' : undefined}
+            tabIndex={clickable ? 0 : undefined}
+            onClick={() => {
+              if (t.target && onSelectToast) {
+                onSelectToast(t.target);
+              }
+            }}
+            onKeyDown={(e) => {
+              if (clickable && (e.key === 'Enter' || e.key === ' ') && t.target && onSelectToast) {
+                e.preventDefault();
+                onSelectToast(t.target);
+              }
+            }}
             className={`px-4 py-3 rounded-xl border text-xs font-bold shadow-lg flex items-start gap-2.5 pointer-events-auto ${
+              clickable ? 'cursor-pointer hover:brightness-95 transition' : ''
+            } ${
               t.tone === 'error'
                 ? 'bg-red-50 border-red-300 text-red-900'
                 : t.tone === 'success'

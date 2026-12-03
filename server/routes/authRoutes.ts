@@ -15,9 +15,22 @@ import {
 } from '../middleware/auth';
 
 export function registerAuthAndStaffRoutes(app: Express, broadcastState: BroadcastFn) {
+  const getHwMeta = (req: AuthedRequest) => {
+    const hardwareId =
+      (typeof req.body?.hardwareId === 'string' && req.body.hardwareId.trim()) ||
+      String(req.headers['x-hardware-id'] || '').trim() ||
+      undefined;
+    const hardwareLabel =
+      (typeof req.body?.hardwareLabel === 'string' && req.body.hardwareLabel.trim()) ||
+      String(req.headers['x-hardware-label'] || '').trim() ||
+      undefined;
+    return { hardwareId, hardwareLabel };
+  };
+
   app.get('/api/auth/status', (req, res) => {
     const cookies = parseCookies(req);
-    const inspected = store.inspectDeviceCookie(cookies[DEVICE_COOKIE_NAME]);
+    const { hardwareId } = getHwMeta(req);
+    const inspected = store.inspectDeviceCookie(cookies[DEVICE_COOKIE_NAME], hardwareId);
     const guestSafe = store.getGuestSafeState();
     res.json({
       adminPasscodeConfigured: store.isAdminPasscodeConfigured(),
@@ -68,7 +81,13 @@ export function registerAuthAndStaffRoutes(app: Express, broadcastState: Broadca
   app.post('/api/auth/device-session', verifySameOriginOrCustomHeader, (req, res) => {
     const cookies = parseCookies(req);
     const pin = typeof req.body?.pin === 'string' ? req.body.pin : undefined;
-    const result = store.authenticateByDeviceCookie(cookies[DEVICE_COOKIE_NAME], pin);
+    const { hardwareId, hardwareLabel } = getHwMeta(req);
+    const result = store.authenticateByDeviceCookie(
+      cookies[DEVICE_COOKIE_NAME],
+      pin,
+      hardwareId,
+      hardwareLabel
+    );
     if (!result.ok) {
       const code =
         result.status === 'pin_required' || result.status === 'invalid_pin'
@@ -106,7 +125,8 @@ export function registerAuthAndStaffRoutes(app: Express, broadcastState: Broadca
     const callerAuth = extractBearerVerified(req);
     const callerIsOwner = Boolean(callerAuth && store.isPrimaryOwner(callerAuth.staffId));
     const cookies = parseCookies(req);
-    const deviceCheck = store.inspectDeviceCookie(cookies[DEVICE_COOKIE_NAME]);
+    const { hardwareId } = getHwMeta(req);
+    const deviceCheck = store.inspectDeviceCookie(cookies[DEVICE_COOKIE_NAME], hardwareId);
     const matchingApprovedDevice =
       deviceCheck.status === 'approved' && deviceCheck.device?.staffId === staffId;
 
@@ -167,12 +187,22 @@ export function registerAuthAndStaffRoutes(app: Express, broadcastState: Broadca
       return;
     }
     const ua = String(req.headers['user-agent'] || '').slice(0, 80);
-    const result = store.redeemPairingCode(code, typeof deviceName === 'string' ? deviceName : undefined, ua);
+    const { hardwareId, hardwareLabel } = getHwMeta(req);
+    const result = store.redeemPairingCode(
+      code,
+      typeof deviceName === 'string' ? deviceName : undefined,
+      ua,
+      hardwareId,
+      hardwareLabel
+    );
     if (!result.ok) {
       res.status(400).json({ error: result.error });
       return;
     }
     setDeviceCookie(res, req, result.cookieToken);
+    for (const oldId of result.replacedDeviceIds) {
+      broadcastState('devices:revoked', { deviceId: oldId, replacedBy: result.device.id });
+    }
     broadcastState('devices:updated', { deviceId: result.device.id, staffId: result.staff.id });
     res.json({
       ok: true,
@@ -190,10 +220,13 @@ export function registerAuthAndStaffRoutes(app: Express, broadcastState: Broadca
       return;
     }
     const ua = String(req.headers['user-agent'] || '').slice(0, 80);
+    const { hardwareId, hardwareLabel } = getHwMeta(req);
     const result = store.requestDeviceApproval(
       staffIdentifier.trim(),
       typeof deviceName === 'string' ? deviceName : undefined,
-      ua
+      ua,
+      hardwareId,
+      hardwareLabel
     );
     if (!result.ok) {
       res.status(400).json({ error: result.error });
@@ -205,14 +238,15 @@ export function registerAuthAndStaffRoutes(app: Express, broadcastState: Broadca
   });
 
   app.post('/api/devices/pairing-ticket', requirePrimaryOwner, (req: AuthedRequest, res) => {
-    const { staffId, deviceName } = req.body || {};
+    const { staffId, deviceName, replaceExisting } = req.body || {};
     if (typeof staffId !== 'string' || !staffId.trim()) {
       res.status(400).json({ error: 'Target staffId is required.' });
       return;
     }
     const result = store.createDevicePairingTicket(
       staffId.trim(),
-      typeof deviceName === 'string' ? deviceName : ''
+      typeof deviceName === 'string' ? deviceName : '',
+      Boolean(replaceExisting)
     );
     if (!result.ok) {
       res.status(400).json({ error: result.error });
@@ -232,6 +266,9 @@ export function registerAuthAndStaffRoutes(app: Express, broadcastState: Broadca
     if (!result.ok) {
       res.status(404).json({ error: result.error });
       return;
+    }
+    for (const oldId of result.replacedDeviceIds) {
+      broadcastState('devices:revoked', { deviceId: oldId, replacedBy: result.device.id });
     }
     broadcastState('devices:updated', { deviceId: result.device.id, status: 'approved' });
     res.json({
@@ -456,6 +493,65 @@ export function registerAuthAndStaffRoutes(app: Express, broadcastState: Broadca
     res.json({ record: result.record, state: store.getScopedStateForStaff(req.staffId!) });
   });
 
+  app.post('/api/staff/self-attendance', requireStaffPermission(), (req: AuthedRequest, res) => {
+    const { action, staffId: requestedStaffId } = req.body || {};
+    if (action !== 'in' && action !== 'out') {
+      res.status(400).json({ error: 'Valid action ("in" or "out") is required.' });
+      return;
+    }
+    const isOwner = store.isPrimaryOwner(req.staffId!);
+    const { hardwareId } = getHwMeta(req);
+    let targetStaffId = req.staffId!;
+
+    if (isOwner) {
+      if (typeof requestedStaffId === 'string' && requestedStaffId.trim()) {
+        targetStaffId = requestedStaffId.trim();
+      }
+    } else {
+      if (typeof requestedStaffId === 'string' && requestedStaffId.trim() && requestedStaffId.trim() !== req.staffId) {
+        res.status(403).json({
+          error: 'Security Alert: Aap kisi doosre staff member ki Hazri ya Chutti nahi laga sakte.',
+        });
+        return;
+      }
+      const hwCheck = store.verifyBoundDeviceHardware(req.deviceId, req.staffId!, hardwareId);
+      if (!hwCheck.ok) {
+        res.status(403).json({ error: hwCheck.error });
+        return;
+      }
+      const cookies = parseCookies(req);
+      const cookieInspect = store.inspectDeviceCookie(cookies[DEVICE_COOKIE_NAME], hardwareId);
+      if (
+        cookieInspect.status !== 'approved' ||
+        cookieInspect.device?.id !== req.deviceId ||
+        cookieInspect.device?.staffId !== req.staffId
+      ) {
+        res.status(403).json({
+          error: 'Hardware Device Session invalid. Apne registered mobile par dubara unlock karein.',
+        });
+        return;
+      }
+    }
+
+    const result = store.clockInOutByCodeOrId(targetStaffId, action, 'qr_scan');
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    broadcastState('attendance:updated', {
+      staffId: result.staff.id,
+      action: result.action,
+    });
+    res.json({
+      ok: true,
+      action: result.action,
+      staff: result.staff,
+      record: result.record,
+      assignedTablesCount: result.assignedTablesCount,
+      state: store.getScopedStateForStaff(req.staffId!),
+    });
+  });
+
   app.post('/api/chef/scan-card', requireStaffPermission(), (req: AuthedRequest, res) => {
     const { identifier, chefId, mode } = req.body || {};
     if (typeof identifier !== 'string' || !identifier.trim()) {
@@ -475,6 +571,14 @@ export function registerAuthAndStaffRoutes(app: Express, broadcastState: Broadca
     }
 
     if (!isAdmin) {
+      const { hardwareId } = getHwMeta(req);
+      if (req.deviceId) {
+        const hwCheck = store.verifyBoundDeviceHardware(req.deviceId, req.staffId!, hardwareId);
+        if (!hwCheck.ok) {
+          res.status(403).json({ error: hwCheck.error });
+          return;
+        }
+      }
       const cleanId = identifier.trim().toLowerCase();
       const matchesOwn =
         actingChef.id.toLowerCase() === cleanId ||

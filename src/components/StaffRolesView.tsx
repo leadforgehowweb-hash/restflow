@@ -255,7 +255,7 @@ export const StaffRolesView: React.FC<StaffRolesViewProps> = ({
       const autoEmail =
         bioForm.email.trim() ||
         `${bioForm.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '.')}@spicegarden.pk`;
-      const res = await apiCall(
+      const res = await apiCall<{ member: StaffMember }>(
         '/api/rbac/staff',
         'POST',
         {
@@ -284,9 +284,14 @@ export const StaffRolesView: React.FC<StaffRolesViewProps> = ({
           pin: bioForm.pin.trim() || undefined,
           photoUrl: bioForm.photoUrl,
         },
-        `${bioForm.name.trim()} (${ROLE_LABELS[bioForm.role]}) added with ID & Duty Schedule.`
+        `${bioForm.name.trim()} (${ROLE_LABELS[bioForm.role]}) added! Ab neeche se unka mobile connect karein.`
       );
-      if (res.ok) closeBioModal();
+      if (res.ok) {
+        closeBioModal();
+        if (res.data?.member && res.data.member.role !== 'owner') {
+          setPerfTarget(res.data.member);
+        }
+      }
     } else if (bioModalMode === 'edit' && editingStaff) {
       const res = await apiCall(
         `/api/rbac/staff/${editingStaff.id}`,
@@ -940,9 +945,12 @@ export const StaffRolesView: React.FC<StaffRolesViewProps> = ({
 
       {perfTarget && (
         <StaffPerformanceModal
-          staff={perfTarget}
+          key={perfTarget.id}
+          staff={state.staff.find((s) => s.id === perfTarget.id) || perfTarget}
           state={state}
           nowTick={nowTick}
+          canManageRbac={canManageRbac}
+          apiCall={apiCall}
           onClose={() => setPerfTarget(null)}
           onOpenIdCard={(s) => setCardTarget(s)}
           onOpenEditBio={canManageRbac ? (s) => openEditModal(s) : undefined}

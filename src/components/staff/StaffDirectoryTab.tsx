@@ -11,6 +11,7 @@ import {
   MapPin,
   Phone,
   PhoneCall,
+  Smartphone,
 } from 'lucide-react';
 import {
   ALL_PERMISSIONS,
@@ -110,6 +111,9 @@ export const StaffDirectoryTab: React.FC<StaffDirectoryTabProps> = ({
                 const isCheckedIn = Boolean(att?.todayOpen);
                 const isOnLeave = !isCheckedIn && att?.todayLatest?.status === 'leave';
                 const perf = computeStaffPerformance(st, state, nowTick);
+                const linkedDevice = (state.authorizedDevices || []).find(
+                  (d) => d.staffId === st.id && d.status === 'approved'
+                );
 
                 return (
                   <tr
@@ -273,10 +277,41 @@ export const StaffDirectoryTab: React.FC<StaffDirectoryTabProps> = ({
                           </button>
                         </div>
                       )}
+                      {st.role !== 'owner' && (
+                        <div>
+                          {linkedDevice ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sky-50 text-sky-900 border border-sky-200 text-[10px] font-bold">
+                              <Smartphone className="w-3 h-3" />
+                              <span className="truncate max-w-[140px]">
+                                Locked: {linkedDevice.deviceName}
+                              </span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-semibold">
+                              <Smartphone className="w-3 h-3" />
+                              <span>No Phone Connected</span>
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </td>
 
                     <td className="py-3 pl-3 text-right" onClick={(e) => e.stopPropagation()}>
                       <div className="flex flex-wrap items-center justify-end gap-1.5">
+                        {canManageRbac && st.role !== 'owner' && (
+                          <button
+                            type="button"
+                            onClick={() => onSetPerfTarget(st)}
+                            className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold inline-flex items-center gap-1 ${
+                              linkedDevice
+                                ? 'border-sky-200 bg-sky-50 text-sky-800 hover:bg-sky-100'
+                                : 'border-[#8B1E3F]/40 bg-[#8B1E3F] text-white hover:bg-[#731834]'
+                            }`}
+                          >
+                            <Smartphone className="w-3 h-3" />
+                            <span>{linkedDevice ? 'Phone Lock' : 'Connect Phone'}</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => onSetPerfTarget(st)}

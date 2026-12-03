@@ -173,6 +173,7 @@ export interface TableState {
   guestCount: number;
   guestGroupLabel: string;
   seatedAt: number | null;
+  vacatedAt?: number | null;
   qrActive: boolean;
   currentSessionId: string;
   tablePin?: string;
@@ -392,8 +393,16 @@ export interface Order {
   status: OrderStatus;
   createdAt: number;
   acceptedAt: number | null;
+  readyAt?: number | null;
+  pickedUpAt?: number | null;
   completedAt: number | null;
   acceptedByStaffId: string | null;
+  waiterId?: string | null;
+  waiterName?: string | null;
+  waiterEmployeeCode?: string | null;
+  servedByWaiterId?: string | null;
+  servedByWaiterName?: string | null;
+  servedByEmployeeCode?: string | null;
   subtotal: number;
   discountTotal: number;
   total: number;
@@ -612,6 +621,10 @@ export interface AuthorizedDevice {
   role: RoleId;
   deviceName: string;
   userAgentShort?: string;
+  hardwareBound?: boolean;
+  hardwareLabel?: string | null;
+  replacedAt?: number | null;
+  replacedByDeviceId?: string | null;
   status: DeviceApprovalStatus;
   requestedAt: number;
   approvedAt: number | null;
@@ -626,6 +639,7 @@ export interface DevicePairingTicket {
   staffName: string;
   role: RoleId;
   deviceName: string;
+  replaceExisting?: boolean;
   createdAt: number;
   expiresAt: number;
 }

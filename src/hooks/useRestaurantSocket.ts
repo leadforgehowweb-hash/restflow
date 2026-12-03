@@ -17,12 +17,20 @@ import {
   requestBrowserNotificationPermission,
   sendBrowserNotification,
 } from '../utils/soundAlerts';
+import { getHardwareSignature } from '../utils/deviceHardware';
 import type { ToastTone } from '../components/layout/ToastStack';
+
+export interface ToastTarget {
+  kind: AppNotification['kind'];
+  tableId?: string;
+  orderId?: string;
+}
 
 export interface ToastMessage {
   id: string;
   tone: ToastTone;
   text: string;
+  target?: ToastTarget;
 }
 
 export interface AppNotification {
@@ -113,13 +121,16 @@ export function useRestaurantSocket() {
     bindAudioUnlockListener();
   }, []);
 
-  const pushToast = useCallback((tone: ToastMessage['tone'], text: string) => {
-    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    setToasts((prev) => [...prev.slice(-4), { id, tone, text }]);
-    window.setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 5200);
-  }, []);
+  const pushToast = useCallback(
+    (tone: ToastMessage['tone'], text: string, target?: ToastTarget) => {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      setToasts((prev) => [...prev.slice(-4), { id, tone, text, target }]);
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 5200);
+    },
+    []
+  );
 
   const pushNotification = useCallback(
     (entry: Omit<AppNotification, 'id' | 'createdAt' | 'read'>) => {
@@ -246,7 +257,11 @@ export function useRestaurantSocket() {
             tableId: ord.tableId,
             orderId: ord.id,
           });
-          pushToast('mobile', `📱 New Mobile Order: ${ord.tableLabel} (${ord.orderNumber}) · ${currency}${ord.total.toLocaleString()}`);
+          pushToast(
+            'mobile',
+            `📱 New Mobile Order: ${ord.tableLabel} (${ord.orderNumber}) · ${currency}${ord.total.toLocaleString()}`,
+            { kind: 'mobile_order', tableId: ord.tableId, orderId: ord.id }
+          );
           playAlertChime('order', soundEnabledRef.current);
           sendBrowserNotification(title, body, `ord-${ord.id}`);
         }
@@ -268,7 +283,10 @@ export function useRestaurantSocket() {
             body: reason,
             tableId: tbl.id,
           });
-          pushToast('error', `🔔 Waiter Call (${tbl.label}): ${reason}`);
+          pushToast('error', `🔔 Waiter Call (${tbl.label}): ${reason}`, {
+            kind: 'waiter_call',
+            tableId: tbl.id,
+          });
           playAlertChime('urgent', soundEnabledRef.current);
           sendBrowserNotification(title, reason, `call-${tbl.id}-${ts}`);
         }
@@ -280,8 +298,18 @@ export function useRestaurantSocket() {
       for (const ord of readyOrders) {
         nextReadySet.add(ord.id);
         if (!seenReadyOrderIdsRef.current.has(ord.id)) {
-          const title = `Order Ready · ${ord.tableLabel} (${ord.orderNumber})`;
-          const body = 'Kitchen finished preparing — ready to serve!';
+          const tbl = (nextState.tables || []).find((t) => t.id === ord.tableId);
+          const wId = ord.waiterId || tbl?.assignedWaiterId || null;
+          const waiter = wId ? (nextState.staff || []).find((s) => s.id === wId) : undefined;
+          const waiterLabel = waiter?.name || ord.waiterName || null;
+          const title = waiterLabel
+            ? `Order Ready for ${waiterLabel} · ${ord.tableLabel} (${ord.orderNumber})`
+            : `Order Ready · ${ord.tableLabel} (${ord.orderNumber})`;
+          const body = waiterLabel
+            ? `Waiter ${waiterLabel}${
+                waiter?.employeeCode ? ` (${waiter.employeeCode})` : ''
+              } — Kitchen order ready to take to table!`
+            : 'Kitchen finished preparing — ready to serve to table!';
           pushNotification({
             kind: 'order_ready',
             title,
@@ -289,7 +317,17 @@ export function useRestaurantSocket() {
             tableId: ord.tableId,
             orderId: ord.id,
           });
-          pushToast('success', `🍽️ Ready to Serve: ${ord.tableLabel} (${ord.orderNumber})`);
+          pushToast(
+            'success',
+            waiterLabel
+              ? `🍽️ Ready: ${ord.tableLabel} (${ord.orderNumber}) → Waiter: ${waiterLabel}`
+              : `🍽️ Ready to Serve: ${ord.tableLabel} (${ord.orderNumber})`,
+            {
+              kind: 'order_ready',
+              tableId: ord.tableId,
+              orderId: ord.id,
+            }
+          );
           playAlertChime('ready', soundEnabledRef.current);
           sendBrowserNotification(title, body, `ready-${ord.id}`);
         }
@@ -314,7 +352,11 @@ export function useRestaurantSocket() {
             body,
             tableId: tbl.id,
           });
-          pushToast('mobile', `🔓 ${tbl.label} wants to activate QR Menu — check Floor/Waiter`);
+          pushToast(
+            'mobile',
+            `🔓 ${tbl.label} wants to activate QR Menu — tap to open`,
+            { kind: 'table_checkin', tableId: tbl.id }
+          );
           playAlertChime('order', soundEnabledRef.current);
           sendBrowserNotification(title, body, `checkin-${tbl.id}-${ts}`);
         }
@@ -356,15 +398,20 @@ export function useRestaurantSocket() {
 
   const fetchAuthStatusAndAutoUnlock = useCallback(async () => {
     try {
+      const { hardwareId, hardwareLabel } = await getHardwareSignature();
       const res = await fetch('/api/auth/status', {
         cache: 'no-store',
         credentials: 'same-origin',
+        headers: {
+          'X-Hardware-Id': hardwareId,
+          'X-Hardware-Label': hardwareLabel,
+        },
       });
       if (!res.ok) return;
       const statusData: AuthBootstrapStatus = await res.json();
       setAuthStatus(statusData);
 
-      // If this mobile phone has an Owner-approved device cookie and doesn't require an extra PIN,
+      // If this mobile phone has an Owner-approved hardware-locked cookie and doesn't require an extra PIN,
       // auto-unlock strictly into its bound Worker/Chef role!
       if (
         !tokenRef.current &&
@@ -378,8 +425,10 @@ export function useRestaurantSocket() {
           headers: {
             'Content-Type': 'application/json',
             'X-Requested-With': 'XMLHttpRequest',
+            'X-Hardware-Id': hardwareId,
+            'X-Hardware-Label': hardwareLabel,
           },
-          body: JSON.stringify({}),
+          body: JSON.stringify({ hardwareId, hardwareLabel }),
         });
         if (devRes.ok) {
           const devData = await devRes.json();
@@ -551,14 +600,17 @@ export function useRestaurantSocket() {
   const unlockApprovedDevice = useCallback(
     async (pin?: string): Promise<{ ok: boolean; error?: string }> => {
       try {
+        const { hardwareId, hardwareLabel } = await getHardwareSignature();
         const res = await fetch('/api/auth/device-session', {
           method: 'POST',
           credentials: 'same-origin',
           headers: {
             'Content-Type': 'application/json',
             'X-Requested-With': 'XMLHttpRequest',
+            'X-Hardware-Id': hardwareId,
+            'X-Hardware-Label': hardwareLabel,
           },
-          body: JSON.stringify({ pin }),
+          body: JSON.stringify({ pin, hardwareId, hardwareLabel }),
         });
         const parsed = await parseJsonSafe<{ token: string; staff: StaffMember; state: PublicRestaurantState; device: AuthorizedDevice }>(res);
         if (!parsed.ok || !parsed.data) {
@@ -567,7 +619,7 @@ export function useRestaurantSocket() {
           return { ok: false, error: err };
         }
         applyAuthenticatedSession(parsed.data.token, parsed.data.staff, parsed.data.state, parsed.data.device);
-        pushToast('success', `Unlocked: ${parsed.data.staff.name} (${parsed.data.staff.role})`);
+        pushToast('success', `Hardware Verified: ${parsed.data.staff.name} (${parsed.data.staff.role})`);
         return { ok: true };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : 'Network error' };
@@ -579,14 +631,17 @@ export function useRestaurantSocket() {
   const pairDeviceWithCode = useCallback(
     async (code: string, deviceName: string): Promise<{ ok: boolean; error?: string }> => {
       try {
+        const { hardwareId, hardwareLabel } = await getHardwareSignature();
         const res = await fetch('/api/devices/pair', {
           method: 'POST',
           credentials: 'same-origin',
           headers: {
             'Content-Type': 'application/json',
             'X-Requested-With': 'XMLHttpRequest',
+            'X-Hardware-Id': hardwareId,
+            'X-Hardware-Label': hardwareLabel,
           },
-          body: JSON.stringify({ code, deviceName }),
+          body: JSON.stringify({ code, deviceName, hardwareId, hardwareLabel }),
         });
         const parsed = await parseJsonSafe<{ token: string; staff: StaffMember; state: PublicRestaurantState; device: AuthorizedDevice }>(res);
         if (!parsed.ok || !parsed.data) {
@@ -600,7 +655,7 @@ export function useRestaurantSocket() {
           deviceStatus: 'approved',
           device: parsed.data!.device,
         }));
-        pushToast('success', `Mobile paired with ${parsed.data.staff.name} (${parsed.data.staff.role})!`);
+        pushToast('success', `Mobile Hardware Locked with ${parsed.data.staff.name} (${parsed.data.staff.role})!`);
         return { ok: true };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : 'Network error' };
@@ -615,14 +670,17 @@ export function useRestaurantSocket() {
       deviceName: string
     ): Promise<{ ok: boolean; error?: string }> => {
       try {
+        const { hardwareId, hardwareLabel } = await getHardwareSignature();
         const res = await fetch('/api/devices/request', {
           method: 'POST',
           credentials: 'same-origin',
           headers: {
             'Content-Type': 'application/json',
             'X-Requested-With': 'XMLHttpRequest',
+            'X-Hardware-Id': hardwareId,
+            'X-Hardware-Label': hardwareLabel,
           },
-          body: JSON.stringify({ staffIdentifier, deviceName }),
+          body: JSON.stringify({ staffIdentifier, deviceName, hardwareId, hardwareLabel }),
         });
         const parsed = await parseJsonSafe<{ device: AuthorizedDevice }>(res);
         if (!parsed.ok || !parsed.data) {
@@ -635,7 +693,7 @@ export function useRestaurantSocket() {
           deviceStatus: 'pending',
           device: parsed.data!.device,
         }));
-        pushToast('info', 'Approval request sent to Owner!');
+        pushToast('info', 'Hardware approval request sent to Owner!');
         return { ok: true };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : 'Network error' };
@@ -647,9 +705,12 @@ export function useRestaurantSocket() {
   const switchStaff = useCallback(
     async (staffId: string, pin?: string): Promise<{ ok: boolean; error?: string }> => {
       try {
+        const { hardwareId, hardwareLabel } = await getHardwareSignature();
         const headers: Record<string, string> = {
           'Content-Type': 'application/json',
           'X-Requested-With': 'XMLHttpRequest',
+          'X-Hardware-Id': hardwareId,
+          'X-Hardware-Label': hardwareLabel,
         };
         if (tokenRef.current) {
           headers.Authorization = `Bearer ${tokenRef.current}`;
@@ -847,9 +908,12 @@ export function useRestaurantSocket() {
       successMsg?: string
     ): Promise<{ ok: boolean; data?: T; error?: string }> => {
       try {
+        const { hardwareId, hardwareLabel } = await getHardwareSignature();
         const headers: Record<string, string> = {
           'Content-Type': 'application/json',
           'X-Requested-With': 'XMLHttpRequest',
+          'X-Hardware-Id': hardwareId,
+          'X-Hardware-Label': hardwareLabel,
         };
         if (tokenRef.current) {
           headers.Authorization = `Bearer ${tokenRef.current}`;
@@ -876,6 +940,8 @@ export function useRestaurantSocket() {
           if (res.status === 401 && tokenRef.current) {
             tokenRef.current = null;
             setActiveStaff(null);
+            setBoundDevice(null);
+            void fetchAuthStatusAndAutoUnlock();
           }
           if (res.status === 403 && parsed.data?.code === 'SESSION_LOCKED' && reqTableId) {
             delete guestTokensRef.current[reqTableId];

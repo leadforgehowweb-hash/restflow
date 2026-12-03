@@ -166,13 +166,37 @@ class RestaurantStore {
   public setStaffPin = (staffId: string, pin: string) => this.authStaff.setStaffPin(staffId, pin);
   public toggleRequirePin = (requirePin: boolean) => this.authStaff.toggleRequirePin(requirePin);
   public toggleStrictDeviceLock = (strict: boolean) => this.authStaff.toggleStrictDeviceLock(strict);
-  public createDevicePairingTicket = (staffId: string, deviceName: string) => this.authStaff.createDevicePairingTicket(staffId, deviceName);
-  public redeemPairingCode = (code: string, deviceName?: string, ua?: string) => this.authStaff.redeemPairingCode(code, deviceName, ua);
-  public requestDeviceApproval = (idOrStaff: string, deviceName?: string, ua?: string) => this.authStaff.requestDeviceApproval(idOrStaff, deviceName, ua);
+  public createDevicePairingTicket = (staffId: string, deviceName: string, replaceExisting = false) =>
+    this.authStaff.createDevicePairingTicket(staffId, deviceName, replaceExisting);
+  public redeemPairingCode = (
+    code: string,
+    deviceName?: string,
+    ua?: string,
+    hardwareId?: string,
+    hardwareLabel?: string
+  ) => this.authStaff.redeemPairingCode(code, deviceName, ua, hardwareId, hardwareLabel);
+  public requestDeviceApproval = (
+    idOrStaff: string,
+    deviceName?: string,
+    ua?: string,
+    hardwareId?: string,
+    hardwareLabel?: string
+  ) => this.authStaff.requestDeviceApproval(idOrStaff, deviceName, ua, hardwareId, hardwareLabel);
   public approveDevice = (deviceId: string, actorName?: string) => this.authStaff.approveDevice(deviceId, actorName);
   public revokeDevice = (deviceId: string) => this.authStaff.revokeDevice(deviceId);
-  public inspectDeviceCookie = (cookieToken?: string) => this.authStaff.inspectDeviceCookie(cookieToken);
-  public authenticateByDeviceCookie = (cookieToken?: string, pin?: string) => this.authStaff.authenticateByDeviceCookie(cookieToken, pin);
+  public inspectDeviceCookie = (cookieToken?: string, hardwareId?: string) =>
+    this.authStaff.inspectDeviceCookie(cookieToken, hardwareId);
+  public authenticateByDeviceCookie = (
+    cookieToken?: string,
+    pin?: string,
+    hardwareId?: string,
+    hardwareLabel?: string
+  ) => this.authStaff.authenticateByDeviceCookie(cookieToken, pin, hardwareId, hardwareLabel);
+  public verifyBoundDeviceHardware = (
+    deviceId: string | null | undefined,
+    staffId: string,
+    hardwareId?: string
+  ) => this.authStaff.verifyBoundDeviceHardware(deviceId, staffId, hardwareId);
   public isDeviceRevoked = (deviceId?: string | null) => this.authStaff.isDeviceRevoked(deviceId);
   public awardWaiterBonus = (...a: Parameters<typeof this.authStaff.awardWaiterBonus>) => this.authStaff.awardWaiterBonus(...a);
   public updatePayrollRules = (...a: Parameters<typeof this.authStaff.updatePayrollRules>) => this.authStaff.updatePayrollRules(...a);
@@ -191,6 +215,8 @@ class RestaurantStore {
   public advanceOrderItemStatus = (...a: Parameters<typeof this.floorOrder.advanceOrderItemStatus>) => this.floorOrder.advanceOrderItemStatus(...a);
   public assignOrderItemChef = (...a: Parameters<typeof this.floorOrder.assignOrderItemChef>) => this.floorOrder.assignOrderItemChef(...a);
   public bumpOrderTicket = (...a: Parameters<typeof this.floorOrder.bumpOrderTicket>) => this.floorOrder.bumpOrderTicket(...a);
+  public markOrderPickedUpByWaiter = (orderId: string, staffId: string) =>
+    this.floorOrder.markOrderPickedUpByWaiter(orderId, staffId);
   public callWaiter = (tableId: string, reason?: string) => this.floorOrder.callWaiter(tableId, reason);
   public markWaiterArrived = (tableId: string, staffId: string) => this.floorOrder.markWaiterArrived(tableId, staffId);
   public confirmWaiterArrival = (tableId: string, confirmed: boolean) => this.floorOrder.confirmWaiterArrival(tableId, confirmed);

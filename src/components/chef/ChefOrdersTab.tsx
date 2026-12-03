@@ -50,7 +50,8 @@ interface ChefOrdersTabProps {
   myActiveOrders: ChefActiveOrderEntry[];
   filteredMyOrders: ChefActiveOrderEntry[];
   canBumpKitchen: boolean;
-  tableLookup: Record<string, { zone: string; label: string }>;
+  tableLookup: Record<string, { zone: string; label: string; waiterId?: string | null }>;
+  staffById?: Record<string, StaffMember>;
   menuLookup: Record<
     string,
     {
@@ -82,6 +83,7 @@ export const ChefOrdersTab: React.FC<ChefOrdersTabProps> = ({
   filteredMyOrders,
   canBumpKitchen,
   tableLookup,
+  staffById = {},
   menuLookup,
   resolveItemChef,
   updateItemStage,
@@ -284,6 +286,9 @@ export const ChefOrdersTab: React.FC<ChefOrdersTabProps> = ({
               const tableInfo = tableLookup[order.tableId];
               const zoneName = tableInfo?.zone || 'Main Hall';
               const zoneUrdu = URDU_ZONES[zoneName] || zoneName;
+              const waiterId = order.waiterId || tableInfo?.waiterId || null;
+              const waiterObj = waiterId ? staffById[waiterId] : undefined;
+              const waiterName = waiterObj?.name || order.waiterName || null;
               const allReady = items.every((i) => i.status === 'ready');
 
               const headerColors = allReady
@@ -320,12 +325,17 @@ export const ChefOrdersTab: React.FC<ChefOrdersTabProps> = ({
 
                     <div className="flex items-center justify-between gap-3">
                       <div className="min-w-0">
-                        <div className="flex items-baseline gap-2">
+                        <div className="flex items-baseline gap-2 flex-wrap">
                           <span className="text-xl sm:text-2xl font-black">
                             {order.tableLabel || order.tableId}
                           </span>
                           <span className="font-mono text-xs font-bold opacity-90">
                             {order.orderNumber}
+                          </span>
+                          <span className="text-[11px] font-extrabold px-2 py-0.5 rounded bg-black/20 text-white">
+                            {allReady
+                              ? `Ready for Waiter: ${waiterName || 'Pickup Pool'}`
+                              : `Waiter: ${waiterName || 'Unassigned'}`}
                           </span>
                         </div>
                         <div className="text-xs font-bold opacity-95 truncate">

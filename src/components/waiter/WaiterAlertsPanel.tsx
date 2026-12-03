@@ -8,11 +8,12 @@ import {
   KeyRound,
   MessageSquare,
   Smartphone,
+  Utensils,
   X,
 } from 'lucide-react';
 import { ApiCallFn } from '../../types/api';
 import { GuestMessage, Order, Permission, StaffMember, TableState } from '../../types/restaurant';
-import { URDU_WAITER_REASONS, URDU_ZONES } from '../../utils/urduGuestCopy';
+import { URDU_DISHES, URDU_WAITER_REASONS, URDU_ZONES } from '../../utils/urduGuestCopy';
 import { GuestMessageComposer } from '../floor/GuestMessageComposer';
 
 interface WaiterAlertsPanelProps {
@@ -23,6 +24,9 @@ interface WaiterAlertsPanelProps {
   allBroadcastAlerts: TableState[];
   awaitingGuestConfirm: TableState[];
   myPendingOrders: Order[];
+  readyPickups?: Order[];
+  tablesById?: Record<string, TableState>;
+  staffById?: Record<string, StaffMember>;
   pendingCheckInTables?: TableState[];
   guestMessages?: GuestMessage[];
   lastAcceptedDispatch: {
@@ -53,6 +57,9 @@ export const WaiterAlertsPanel: React.FC<WaiterAlertsPanelProps> = ({
   allBroadcastAlerts,
   awaitingGuestConfirm,
   myPendingOrders,
+  readyPickups = [],
+  tablesById = {},
+  staffById = {},
   pendingCheckInTables = [],
   guestMessages = [],
   lastAcceptedDispatch,
@@ -61,6 +68,20 @@ export const WaiterAlertsPanel: React.FC<WaiterAlertsPanelProps> = ({
   apiCall,
 }) => {
   const [openMsgOrderId, setOpenMsgOrderId] = useState<string | null>(null);
+  const [pickupScope, setPickupScope] = useState<'mine_and_open' | 'all'>('mine_and_open');
+
+  const canServePickup =
+    canManageFloor || hasPermission('orders:accept') || hasPermission('kds:bump');
+
+  const mineAndOpenPickups = readyPickups.filter((o) => {
+    const owner = o.waiterId || tablesById[o.tableId]?.assignedWaiterId || null;
+    return owner === selectedWaiter?.id || !owner;
+  });
+
+  const displayedPickups =
+    pickupScope === 'all' || mineAndOpenPickups.length === 0
+      ? readyPickups
+      : mineAndOpenPickups;
 
   return (
     <div className="space-y-5">
@@ -94,6 +115,194 @@ export const WaiterAlertsPanel: React.FC<WaiterAlertsPanelProps> = ({
           </button>
         </div>
       )}
+
+      {/* Ready in Kitchen for Table Delivery */}
+      <div className="bg-emerald-50/90 border-2 border-emerald-400 rounded-xl p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-emerald-200">
+          <div className="flex items-center gap-2 min-w-0">
+            <Utensils className="w-4 h-4 text-emerald-700 shrink-0" />
+            <div className="min-w-0">
+              <h3 className="text-sm font-bold text-emerald-950">
+                Ready in Kitchen · کچن سے آرڈر تیار ہے (ٹیبل پر لے جائیں)
+              </h3>
+              <p className="text-[11px] text-emerald-800">
+                Kitchen se order ready hote hi yahan dikhta hai — table par serve kar ke Picked Up dabayein.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {readyPickups.length > mineAndOpenPickups.length && mineAndOpenPickups.length > 0 && (
+              <div className="inline-flex rounded-lg bg-white border border-emerald-200 p-0.5 text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => setPickupScope('mine_and_open')}
+                  className={`px-2 py-1 rounded-md ${
+                    pickupScope === 'mine_and_open'
+                      ? 'bg-emerald-700 text-white'
+                      : 'text-emerald-900'
+                  }`}
+                >
+                  My/Open ({mineAndOpenPickups.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPickupScope('all')}
+                  className={`px-2 py-1 rounded-md ${
+                    pickupScope === 'all' ? 'bg-emerald-700 text-white' : 'text-emerald-900'
+                  }`}
+                >
+                  All ({readyPickups.length})
+                </button>
+              </div>
+            )}
+            <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-emerald-700 text-white">
+              {readyPickups.length} Ready
+            </span>
+          </div>
+        </div>
+
+        {displayedPickups.length === 0 ? (
+          <div className="py-4 text-center text-xs text-emerald-900/75">
+            Abhi kitchen se koi ready order pickup ke liye pending nahi hai.
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {displayedPickups.map((order) => {
+              const table = tablesById[order.tableId];
+              const zoneName = table?.zone || 'Main Hall';
+              const ownerId = order.waiterId || table?.assignedWaiterId || null;
+              const ownerObj = ownerId ? staffById[ownerId] : undefined;
+              const ownerName = ownerObj?.name || order.waiterName || null;
+              const isMyOrder = ownerId === selectedWaiter?.id;
+
+              const readyItems = order.items.filter((i) => i.status === 'ready');
+              const cookingItems = order.items.filter(
+                (i) => i.status === 'preparing' || i.status === 'queued'
+              );
+              const isFullReady = cookingItems.length === 0 && readyItems.length > 0;
+              const latestPrepared = readyItems.reduce(
+                (mx, it) => Math.max(mx, it.preparedAt || 0),
+                0
+              );
+              const readySince =
+                order.readyAt || latestPrepared || order.acceptedAt || order.createdAt;
+
+              return (
+                <div
+                  key={`waiter-ready-${order.id}`}
+                  className={`rounded-xl border-2 overflow-hidden bg-white ${
+                    isFullReady ? 'border-emerald-500' : 'border-amber-400'
+                  }`}
+                >
+                  <div
+                    className={`px-3.5 py-2 flex items-center justify-between gap-2 text-xs font-extrabold ${
+                      isFullReady
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-amber-500 text-slate-950'
+                    }`}
+                  >
+                    <span>
+                      {isFullReady
+                        ? 'ORDER READY · پورا آرڈر تیار ہے'
+                        : `${readyItems.length} DISH READY · کچھ ڈشز تیار ہیں`}
+                    </span>
+                    <span className="font-mono tabular-nums inline-flex items-center gap-1">
+                      <Clock className="w-3.5 h-3.5" />
+                      <span>{formatTimer(readySince)} wait</span>
+                    </span>
+                  </div>
+
+                  <div className="p-3.5 space-y-2.5 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-sm font-black text-gray-900">
+                          {order.tableLabel || order.tableId} ({order.orderNumber})
+                        </span>
+                        <span className="text-[11px] font-semibold text-gray-600">
+                          · {zoneName} ({URDU_ZONES[zoneName] || zoneName})
+                        </span>
+                      </div>
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                          isMyOrder
+                            ? 'bg-[#8B1E3F] text-white'
+                            : ownerName
+                            ? 'bg-slate-800 text-white'
+                            : 'bg-amber-500 text-slate-950'
+                        }`}
+                      >
+                        {isMyOrder
+                          ? 'Your Table · آپ کی ٹیبل'
+                          : ownerName
+                          ? `Waiter: ${ownerName}`
+                          : 'Open Pickup Pool'}
+                      </span>
+                    </div>
+
+                    <div className="space-y-1">
+                      {readyItems.map((it) => {
+                        const ur = URDU_DISHES[it.menuItemId];
+                        return (
+                          <div
+                            key={`wr-${it.id}`}
+                            className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200"
+                          >
+                            <div className="min-w-0">
+                              <span className="font-mono font-black text-emerald-800 mr-1.5">
+                                {it.qty}×
+                              </span>
+                              <span className="font-bold text-gray-900">
+                                {it.name} ({it.size})
+                              </span>
+                              {ur && (
+                                <span className="ml-1.5 text-[11px] font-bold text-[#8B1E3F]">
+                                  · {ur.name}
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-[10px] font-bold text-emerald-800 shrink-0">
+                              Chef: {it.preparedByStaffName || 'Kitchen'}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {cookingItems.length > 0 && (
+                      <div className="text-[11px] font-bold text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1">
+                        ⏳ Still Cooking: {cookingItems.map((i) => `${i.qty}× ${i.name}`).join(', ')}
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={!canServePickup}
+                      onClick={() =>
+                        apiCall(
+                          `/api/orders/${order.id}/waiter-pickup`,
+                          'POST',
+                          { waiterId: selectedWaiter?.id },
+                          `${order.tableLabel} (${order.orderNumber}) delivered to table by ${
+                            selectedWaiter?.name || 'Waiter'
+                          }!`
+                        )
+                      }
+                      className="w-full min-h-[44px] rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold inline-flex items-center justify-center gap-2 disabled:opacity-40"
+                    >
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      <span>
+                        {isFullReady
+                          ? 'Picked Up & Served to Table · ٹیبل پر دے دیا ✓'
+                          : `Take Ready Items (${readyItems.length}) to Table ✓`}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
 
       {pendingCheckInTables.length > 0 && (
         <div className="bg-amber-50/90 border-2 border-amber-400 rounded-xl p-5 space-y-3">

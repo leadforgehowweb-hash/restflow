@@ -22,6 +22,7 @@ import {
   nextItemStatus,
 } from './kds/kdsHelpers';
 import { KdsCommandBar } from './kds/KdsCommandBar';
+import { KdsWaiterReadyBar } from './kds/KdsWaiterReadyBar';
 import { KdsPriorityAndPrepBars } from './kds/KdsPriorityAndPrepBars';
 import { KdsChefBoardView } from './kds/KdsChefBoardView';
 import { KdsChefRecordsView } from './kds/KdsChefRecordsView';
@@ -495,6 +496,16 @@ export const KitchenDisplayView: React.FC<KitchenDisplayViewProps> = ({
         resolveItemChef={resolveItemChef}
       />
 
+      <KdsWaiterReadyBar
+        isDark={isDark}
+        activeKitchenOrders={activeKitchenOrders}
+        tableLookup={tableLookup}
+        staffById={staffById}
+        nowTick={nowTick}
+        canServePickup={canBump || hasPermission('floor:manage')}
+        apiCall={apiCall}
+      />
+
       <KdsPriorityAndPrepBars
         isDark={isDark}
         fifoQueueList={fifoQueueList}
@@ -512,6 +523,8 @@ export const KitchenDisplayView: React.FC<KitchenDisplayViewProps> = ({
           isDark={isDark}
           canBump={canBump}
           menuLookup={menuLookup}
+          tableLookup={tableLookup}
+          staffById={staffById}
           onAdvanceItem={handleAdvanceItem}
         />
       ) : sortedFilteredTickets.length === 0 ? (

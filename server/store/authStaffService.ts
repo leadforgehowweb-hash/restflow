@@ -84,7 +84,10 @@ export function createAuthStaffService(ctx: StoreContext) {
       .filter((t) => t.expiresAt > now)
       .map(({ codeHash: _ch, ...pub }) => pub);
     const devices = (ctx.state.authorizedDevices || []).map(
-      ({ deviceSecretHash: _dh, ...pub }) => pub
+      ({ deviceSecretHash: _dh, hardwareSignatureHash: _hsh, ...pub }) => ({
+        ...pub,
+        hardwareBound: Boolean(_hsh),
+      })
     );
     return {
       settings: {
@@ -308,9 +311,36 @@ export function createAuthStaffService(ctx: StoreContext) {
     ctx.schedulePersist();
   };
 
+  const toPublicDevice = (device: InternalAuthorizedDevice): AuthorizedDevice => {
+    const { deviceSecretHash: _dh, hardwareSignatureHash: _hsh, ...pub } = device;
+    return {
+      ...pub,
+      hardwareBound: Boolean(_hsh),
+    };
+  };
+
+  const supersedeExistingStaffDevices = (
+    staffId: string,
+    newDeviceId: string,
+    now: number
+  ): string[] => {
+    const replacedIds: string[] = [];
+    for (const dev of ctx.state.authorizedDevices || []) {
+      if (dev.staffId === staffId && dev.id !== newDeviceId && dev.status !== 'revoked') {
+        dev.status = 'revoked';
+        dev.replacedAt = now;
+        dev.replacedByDeviceId = newDeviceId;
+        dev.deviceSecretHash = sha256Hex(`REPLACED:${crypto.randomUUID()}`);
+        replacedIds.push(dev.id);
+      }
+    }
+    return replacedIds;
+  };
+
   const createDevicePairingTicket = (
     staffId: string,
-    deviceName: string
+    deviceName: string,
+    replaceExisting = false
   ): { ok: true; ticket: DevicePairingTicket } | { ok: false; error: string } => {
     const member = ctx.getStaffById(staffId);
     if (!member) return { ok: false, error: 'Staff member not found.' };
@@ -318,8 +348,12 @@ export function createAuthStaffService(ctx: StoreContext) {
       return { ok: false, error: 'Owner logs in directly with Master Passcode, not worker pairing.' };
     }
     const now = Date.now();
+    // Keep only unexpired tickets, and supersede any previous unused ticket for this staff member
     ctx.state.devicePairingTickets = (ctx.state.devicePairingTickets || []).filter(
-      (t) => t.expiresAt > now
+      (t) => t.expiresAt > now && t.staffId !== member.id
+    );
+    const hasExistingApproved = (ctx.state.authorizedDevices || []).some(
+      (d) => d.staffId === member.id && d.status === 'approved'
     );
     const rawCode = `SG-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
     const ticket: InternalDevicePairingTicket = {
@@ -330,6 +364,7 @@ export function createAuthStaffService(ctx: StoreContext) {
       staffName: member.name,
       role: member.role,
       deviceName: String(deviceName || `${member.name} Mobile`).trim().slice(0, 60),
+      replaceExisting: Boolean(replaceExisting || hasExistingApproved),
       createdAt: now,
       expiresAt: now + 30 * 60 * 1000,
     };
@@ -342,12 +377,28 @@ export function createAuthStaffService(ctx: StoreContext) {
   const redeemPairingCode = (
     code: string,
     deviceName?: string,
-    userAgentShort?: string
+    userAgentShort?: string,
+    hardwareId?: string,
+    hardwareLabel?: string
   ):
-    | { ok: true; device: AuthorizedDevice; cookieToken: string; staff: StaffMember; token: string }
+    | {
+        ok: true;
+        device: AuthorizedDevice;
+        cookieToken: string;
+        staff: StaffMember;
+        token: string;
+        replacedDeviceIds: string[];
+      }
     | { ok: false; error: string } => {
     const normalized = String(code || '').trim().toUpperCase();
     if (!normalized) return { ok: false, error: 'Pairing code is required.' };
+    const cleanHwId = String(hardwareId || '').trim();
+    if (ctx.state.settings.strictDeviceLock !== false && cleanHwId.length < 12) {
+      return {
+        ok: false,
+        error: 'Hardware signature unavailable in this browser. Refresh and try again.',
+      };
+    }
     const now = Date.now();
     ctx.state.devicePairingTickets = (ctx.state.devicePairingTickets || []).filter(
       (t) => t.expiresAt > now
@@ -364,6 +415,8 @@ export function createAuthStaffService(ctx: StoreContext) {
 
     const deviceSecret = crypto.randomBytes(24).toString('hex');
     const deviceId = `dev-${crypto.randomUUID().slice(0, 8)}`;
+    const hwHash = cleanHwId ? sha256Hex(cleanHwId) : null;
+    const hwLabelClean = hardwareLabel ? String(hardwareLabel).trim().slice(0, 60) : null;
     const device: InternalAuthorizedDevice = {
       id: deviceId,
       staffId: member.id,
@@ -372,27 +425,44 @@ export function createAuthStaffService(ctx: StoreContext) {
       role: member.role,
       deviceName: String(deviceName || ticket.deviceName || `${member.name} Mobile`).trim().slice(0, 60),
       userAgentShort: String(userAgentShort || '').slice(0, 80),
+      hardwareBound: Boolean(hwHash),
+      hardwareLabel: hwLabelClean,
+      hardwareSignatureHash: hwHash,
+      replacedAt: null,
+      replacedByDeviceId: null,
       status: 'approved',
       requestedAt: now,
       approvedAt: now,
-      approvedByStaffName: 'Owner Pairing Code',
+      approvedByStaffName: ticket.replaceExisting
+        ? 'Owner Mobile Transfer (Data Preserved)'
+        : 'Owner Hardware Pairing',
       lastSeenAt: now,
       deviceSecretHash: sha256Hex(deviceSecret),
     };
     if (!Array.isArray(ctx.state.authorizedDevices)) ctx.state.authorizedDevices = [];
+    // Single active hardware device per staff member — revoke any prior phones while keeping all worker history intact
+    const replacedDeviceIds = supersedeExistingStaffDevices(member.id, deviceId, now);
     ctx.state.authorizedDevices.unshift(device);
     ctx.schedulePersist();
     const cookieToken = signDeviceCookieToken(deviceId, deviceSecret);
     const staffToken = signStaffToken(member.id, deviceId);
-    const { deviceSecretHash: _dh, ...pubDevice } = device;
     const { pinHash: _h, pinSalt: _s, ...pubStaff } = member;
-    return { ok: true, device: pubDevice, cookieToken, staff: pubStaff, token: staffToken };
+    return {
+      ok: true,
+      device: toPublicDevice(device),
+      cookieToken,
+      staff: pubStaff,
+      token: staffToken,
+      replacedDeviceIds,
+    };
   };
 
   const requestDeviceApproval = (
     identifierOrStaffId: string,
     deviceName?: string,
-    userAgentShort?: string
+    userAgentShort?: string,
+    hardwareId?: string,
+    hardwareLabel?: string
   ): { ok: true; device: AuthorizedDevice; cookieToken: string } | { ok: false; error: string } => {
     const member = resolveStaffIdentifier(ctx, identifierOrStaffId);
     if (!member) {
@@ -401,9 +471,11 @@ export function createAuthStaffService(ctx: StoreContext) {
     if (member.role === 'owner') {
       return { ok: false, error: 'Owner must sign in using the Owner Master Passcode.' };
     }
+    const cleanHwId = String(hardwareId || '').trim();
     const now = Date.now();
     const deviceSecret = crypto.randomBytes(24).toString('hex');
     const deviceId = `dev-${crypto.randomUUID().slice(0, 8)}`;
+    const hwHash = cleanHwId.length >= 12 ? sha256Hex(cleanHwId) : null;
     const device: InternalAuthorizedDevice = {
       id: deviceId,
       staffId: member.id,
@@ -412,6 +484,11 @@ export function createAuthStaffService(ctx: StoreContext) {
       role: member.role,
       deviceName: String(deviceName || `${member.name} Phone`).trim().slice(0, 60),
       userAgentShort: String(userAgentShort || '').slice(0, 80),
+      hardwareBound: Boolean(hwHash),
+      hardwareLabel: hardwareLabel ? String(hardwareLabel).trim().slice(0, 60) : null,
+      hardwareSignatureHash: hwHash,
+      replacedAt: null,
+      replacedByDeviceId: null,
       status: 'pending',
       requestedAt: now,
       approvedAt: null,
@@ -423,22 +500,24 @@ export function createAuthStaffService(ctx: StoreContext) {
     ctx.state.authorizedDevices.unshift(device);
     ctx.schedulePersist();
     const cookieToken = signDeviceCookieToken(deviceId, deviceSecret);
-    const { deviceSecretHash: _dh, ...pubDevice } = device;
-    return { ok: true, device: pubDevice, cookieToken };
+    return { ok: true, device: toPublicDevice(device), cookieToken };
   };
 
   const approveDevice = (
     deviceId: string,
     actorName = 'Owner'
-  ): { ok: true; device: AuthorizedDevice } | { ok: false; error: string } => {
+  ): { ok: true; device: AuthorizedDevice; replacedDeviceIds: string[] } | { ok: false; error: string } => {
     const device = (ctx.state.authorizedDevices || []).find((d) => d.id === deviceId);
     if (!device) return { ok: false, error: 'Device request not found.' };
+    const now = Date.now();
     device.status = 'approved';
-    device.approvedAt = Date.now();
+    device.approvedAt = now;
     device.approvedByStaffName = actorName;
+    device.replacedAt = null;
+    device.replacedByDeviceId = null;
+    const replacedDeviceIds = supersedeExistingStaffDevices(device.staffId, device.id, now);
     ctx.schedulePersist();
-    const { deviceSecretHash: _dh, ...pubDevice } = device;
-    return { ok: true, device: pubDevice };
+    return { ok: true, device: toPublicDevice(device), replacedDeviceIds };
   };
 
   const revokeDevice = (
@@ -447,32 +526,71 @@ export function createAuthStaffService(ctx: StoreContext) {
     const device = (ctx.state.authorizedDevices || []).find((d) => d.id === deviceId);
     if (!device) return { ok: false, error: 'Device not found.' };
     device.status = 'revoked';
+    device.deviceSecretHash = sha256Hex(`REVOKED:${crypto.randomUUID()}`);
     ctx.schedulePersist();
-    const { deviceSecretHash: _dh, ...pubDevice } = device;
-    return { ok: true, device: pubDevice };
+    return { ok: true, device: toPublicDevice(device) };
   };
 
-  const inspectDeviceCookie = (cookieToken?: string) => {
-    if (!cookieToken) return { status: 'none' as const, device: null, staffHasPin: false };
+  const inspectDeviceCookie = (cookieToken?: string, hardwareId?: string) => {
+    if (!cookieToken) {
+      return {
+        status: 'none' as const,
+        device: null,
+        staffHasPin: false,
+        hardwareMismatch: false,
+      };
+    }
     const parsed = verifyDeviceCookieToken(cookieToken);
-    if (!parsed) return { status: 'none' as const, device: null, staffHasPin: false };
+    if (!parsed) {
+      return {
+        status: 'none' as const,
+        device: null,
+        staffHasPin: false,
+        hardwareMismatch: false,
+      };
+    }
     const device = (ctx.state.authorizedDevices || []).find((d) => d.id === parsed.deviceId);
     if (!device || device.deviceSecretHash !== sha256Hex(parsed.secret)) {
-      return { status: 'none' as const, device: null, staffHasPin: false };
+      return {
+        status: 'none' as const,
+        device: null,
+        staffHasPin: false,
+        hardwareMismatch: false,
+      };
     }
     const member = ctx.getStaffById(device.staffId);
-    if (!member) return { status: 'revoked' as const, device: null, staffHasPin: false };
-    const { deviceSecretHash: _dh, ...pubDevice } = device;
+    if (!member) {
+      return {
+        status: 'revoked' as const,
+        device: null,
+        staffHasPin: false,
+        hardwareMismatch: false,
+      };
+    }
+    const cleanHwId = String(hardwareId || '').trim();
+    if (device.hardwareSignatureHash && cleanHwId) {
+      if (sha256Hex(cleanHwId) !== device.hardwareSignatureHash) {
+        return {
+          status: 'revoked' as const,
+          device: toPublicDevice(device),
+          staffHasPin: Boolean(member.hasPin && member.pinHash),
+          hardwareMismatch: true,
+        };
+      }
+    }
     return {
       status: device.status,
-      device: pubDevice,
+      device: toPublicDevice(device),
       staffHasPin: Boolean(member.hasPin && member.pinHash),
+      hardwareMismatch: false,
     };
   };
 
   const authenticateByDeviceCookie = (
     cookieToken?: string,
-    pin?: string
+    pin?: string,
+    hardwareId?: string,
+    hardwareLabel?: string
   ):
     | { ok: true; token: string; staff: StaffMember; device: AuthorizedDevice }
     | {
@@ -481,9 +599,17 @@ export function createAuthStaffService(ctx: StoreContext) {
         error: string;
         device?: AuthorizedDevice | null;
       } => {
-    const inspected = inspectDeviceCookie(cookieToken);
+    const inspected = inspectDeviceCookie(cookieToken, hardwareId);
     if (inspected.status === 'none' || !inspected.device) {
       return { ok: false, status: 'none', error: 'This mobile is not registered as a staff device.' };
+    }
+    if (inspected.hardwareMismatch) {
+      return {
+        ok: false,
+        status: 'revoked',
+        error: 'Hardware Lock Mismatch: Yeh mobile is staff account par registered nahi hai.',
+        device: inspected.device,
+      };
     }
     if (inspected.status === 'pending') {
       return {
@@ -497,12 +623,26 @@ export function createAuthStaffService(ctx: StoreContext) {
       return {
         ok: false,
         status: 'revoked',
-        error: 'This mobile device access was revoked by the Primary Owner.',
+        error: inspected.device.replacedAt
+          ? 'This old mobile was replaced by a new registered phone.'
+          : 'This mobile device access was revoked by the Primary Owner.',
         device: inspected.device,
       };
     }
     const member = ctx.getStaffById(inspected.device.staffId);
     if (!member) return { ok: false, status: 'revoked', error: 'Staff profile no longer exists.' };
+    const cleanHwId = String(hardwareId || '').trim();
+    const internalDev = (ctx.state.authorizedDevices || []).find((d) => d.id === inspected.device!.id);
+    if (internalDev?.hardwareSignatureHash && cleanHwId.length >= 12) {
+      if (sha256Hex(cleanHwId) !== internalDev.hardwareSignatureHash) {
+        return {
+          ok: false,
+          status: 'revoked',
+          error: 'Hardware Lock Mismatch: Sirf original paired phone hi open ho sakta hai.',
+          device: inspected.device,
+        };
+      }
+    }
     if (member.hasPin && member.pinHash && member.pinSalt) {
       if (!pin) {
         return {
@@ -521,14 +661,62 @@ export function createAuthStaffService(ctx: StoreContext) {
         };
       }
     }
-    const internalDev = (ctx.state.authorizedDevices || []).find((d) => d.id === inspected.device!.id);
     if (internalDev) {
       internalDev.lastSeenAt = Date.now();
+      if (!internalDev.hardwareSignatureHash && cleanHwId.length >= 12) {
+        internalDev.hardwareSignatureHash = sha256Hex(cleanHwId);
+        internalDev.hardwareBound = true;
+      }
+      if (hardwareLabel && !internalDev.hardwareLabel) {
+        internalDev.hardwareLabel = String(hardwareLabel).trim().slice(0, 60);
+      }
       ctx.schedulePersist();
     }
     const token = signStaffToken(member.id, inspected.device.id);
     const { pinHash: _h, pinSalt: _s, ...pubStaff } = member;
-    return { ok: true, token, staff: pubStaff, device: inspected.device };
+    return {
+      ok: true,
+      token,
+      staff: pubStaff,
+      device: internalDev ? toPublicDevice(internalDev) : inspected.device,
+    };
+  };
+
+  const verifyBoundDeviceHardware = (
+    deviceId: string | null | undefined,
+    staffId: string,
+    hardwareId?: string
+  ): { ok: true; device: AuthorizedDevice } | { ok: false; error: string } => {
+    if (!deviceId) {
+      return {
+        ok: false,
+        error: 'Hardware Lock Active: Sirf aap ke paired mobile phone se hi Hazri/Chutti lag sakti hai.',
+      };
+    }
+    const device = (ctx.state.authorizedDevices || []).find((d) => d.id === deviceId);
+    if (!device || device.status !== 'approved') {
+      return {
+        ok: false,
+        error: 'Yeh mobile phone block ya tabdeel kar diya gaya hai. Owner se naya QR lein.',
+      };
+    }
+    if (device.staffId !== staffId) {
+      return {
+        ok: false,
+        error: 'Security Alert: Yeh mobile kisi doosre staff member ke naam registered hai.',
+      };
+    }
+    const cleanHwId = String(hardwareId || '').trim();
+    if (device.hardwareSignatureHash) {
+      if (!cleanHwId || sha256Hex(cleanHwId) !== device.hardwareSignatureHash) {
+        return {
+          ok: false,
+          error: 'Hardware Lock Mismatch: Doosre mobile ya browser se Hazri nahi lag sakti.',
+        };
+      }
+    }
+    device.lastSeenAt = Date.now();
+    return { ok: true, device: toPublicDevice(device) };
   };
 
   const isDeviceRevoked = (deviceId?: string | null): boolean => {
@@ -969,6 +1157,7 @@ export function createAuthStaffService(ctx: StoreContext) {
     revokeDevice,
     inspectDeviceCookie,
     authenticateByDeviceCookie,
+    verifyBoundDeviceHardware,
     isDeviceRevoked,
     awardWaiterBonus,
     updatePayrollRules,

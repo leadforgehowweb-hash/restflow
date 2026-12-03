@@ -38,6 +38,7 @@ export interface InternalStaffMember extends StaffMember {
 
 export interface InternalAuthorizedDevice extends AuthorizedDevice {
   deviceSecretHash: string;
+  hardwareSignatureHash?: string | null;
 }
 
 export interface InternalDevicePairingTicket extends DevicePairingTicket {
