@@ -297,6 +297,22 @@ export const WaiterMobileView: React.FC<WaiterMobileViewProps> = ({
     );
   }, [state.orders, myTables, state.tables]);
 
+  const pendingCheckInTables = useMemo(
+    () =>
+      state.tables
+        .filter((t) => t.guestCheckInRequest?.status === 'pending')
+        .sort((a, b) => {
+          const aMine = a.assignedWaiterId === selectedWaiter?.id ? 0 : 1;
+          const bMine = b.assignedWaiterId === selectedWaiter?.id ? 0 : 1;
+          if (aMine !== bMine) return aMine - bMine;
+          return (
+            (a.guestCheckInRequest?.requestedAt || 0) -
+            (b.guestCheckInRequest?.requestedAt || 0)
+          );
+        }),
+    [state.tables, selectedWaiter?.id]
+  );
+
   const myMetrics = useMemo(() => {
     const wId = selectedWaiter?.id;
     const logs = (state.waiterServiceLogs || []).filter((l) => l.waiterId === wId);
@@ -532,6 +548,7 @@ export const WaiterMobileView: React.FC<WaiterMobileViewProps> = ({
             allBroadcastAlerts={allBroadcastAlerts}
             awaitingGuestConfirm={awaitingGuestConfirm}
             myPendingOrders={myPendingOrders}
+            pendingCheckInTables={pendingCheckInTables}
             guestMessages={state.guestMessages}
             lastAcceptedDispatch={lastAcceptedDispatch}
             setLastAcceptedDispatch={setLastAcceptedDispatch}

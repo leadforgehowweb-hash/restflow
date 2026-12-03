@@ -17,8 +17,10 @@ export {
   hashPin,
   sha256Hex,
   signDeviceCookieToken,
+  signGuestToken,
   signStaffToken,
   verifyDeviceCookieToken,
+  verifyGuestToken,
   verifyPinHash,
   verifyStaffToken,
 } from './store/crypto';
@@ -206,6 +208,13 @@ class RestaurantStore {
   public upsertRider = (...a: Parameters<typeof this.floorOrder.upsertRider>) => this.floorOrder.upsertRider(...a);
   public sendGuestMessage = (...a: Parameters<typeof this.floorOrder.sendGuestMessage>) => this.floorOrder.sendGuestMessage(...a);
   public markGuestMessagesRead = (tableId: string) => this.floorOrder.markGuestMessagesRead(tableId);
+  public unlockGuestWithPin = (tableId: string, pin: string) => this.floorOrder.unlockGuestWithPin(tableId, pin);
+  public requestGuestCheckIn = (tableId: string, guestCount?: number) => this.floorOrder.requestGuestCheckIn(tableId, guestCount);
+  public decideGuestCheckIn = (tableId: string, approve: boolean) => this.floorOrder.decideGuestCheckIn(tableId, approve);
+  public claimApprovedGuestCheckIn = (tableId: string, requestId: string) => this.floorOrder.claimApprovedGuestCheckIn(tableId, requestId);
+  public rotateTableAccess = (...a: Parameters<typeof this.floorOrder.rotateTableAccess>) => this.floorOrder.rotateTableAccess(...a);
+  public setRequireTableSessionLock = (enabled: boolean) => this.floorOrder.setRequireTableSessionLock(enabled);
+  public verifyGuestTableSession = (tableId: string, sessionId: string, accessNonce: string) => this.floorOrder.verifyGuestTableSession(tableId, sessionId, accessNonce);
 
   // Inventory
   public adjustInventory = (...a: Parameters<typeof this.inventorySvc.adjustInventory>) => this.inventorySvc.adjustInventory(...a);

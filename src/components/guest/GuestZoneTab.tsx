@@ -43,58 +43,52 @@ export const GuestZoneTab: React.FC<GuestZoneTabProps> = ({
   handleResetGame,
   apiCall,
 }) => {
+  const isUr = lang === 'ur';
+
   return (
-    <div className="space-y-3">
-      <div className="bg-white border border-gray-200 rounded-2xl p-4 space-y-3">
+    <div className="space-y-4 pb-2">
+      {/* Free WiFi Card */}
+      <div className="bg-white border border-stone-200/80 rounded-3xl p-4 shadow-[0_1px_3px_rgba(0,0,0,0.04)] space-y-3">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Wifi className="w-4 h-4 text-[#8B1E3F]" />
-            <span className="text-xs font-bold text-gray-900">
-              {bi(
-                lang,
-                `WiFi ka Password Lain · ${state.settings.wifiSsid}`,
-                'وائی فائی کا پاسورڈ لیں'
-              )}
+          <div className="flex items-center gap-2.5">
+            <span className="w-9 h-9 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center">
+              <Wifi className="w-4 h-4" />
             </span>
+            <div>
+              <div className={`text-xs font-extrabold text-stone-900 ${isUr ? 'font-urdu leading-[1.8]' : ''}`}>
+                {bi(lang, 'Free WiFi', 'مفت وائی فائی')}
+              </div>
+              <div className="text-[11px] font-mono text-stone-500">
+                {state.settings.wifiSsid}
+              </div>
+            </div>
           </div>
           <button
             type="button"
             onClick={() => setConnectPromptOpen(true)}
-            className="text-[11px] font-bold text-[#8B1E3F] hover:underline"
+            className="text-xs font-bold text-[#8B1E3F]"
           >
-            {bi(lang, 'Connect Help', 'کنیکٹ مدد')}
+            {bi(lang, 'QR', 'کیو آر')}
           </button>
         </div>
-        <p className="text-[11px] text-gray-500 leading-snug">
-          {bi(
-            lang,
-            'No WiFi before scanning? Copy password or scan WiFi QR below to connect free WiFi.',
-            'کیو آر اسکین کرنے کے بعد یہ پاسورڈ کاپی کریں یا وائی فائی کیو آر اسکین کر کے کنیکٹ کریں۔'
-          )}
-        </p>
-        <div className="flex items-center justify-between gap-2 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
-          <div>
-            <div className="text-[10px] text-gray-500 font-semibold">
-              {state.settings.wifiSsid}
-            </div>
-            <span className="font-mono text-sm font-bold text-gray-900">
-              {state.settings.wifiPassword}
-            </span>
-          </div>
+
+        <div className="flex items-center justify-between gap-2 bg-stone-50 border border-stone-200/80 rounded-2xl px-3.5 py-2.5">
+          <span className="font-mono text-sm font-extrabold text-stone-900">
+            {state.settings.wifiPassword}
+          </span>
           <button
+            type="button"
             onClick={handleCopyWifi}
-            className="px-2.5 py-1.5 rounded-md bg-white border border-gray-200 text-xs font-semibold text-gray-800 inline-flex items-center gap-1"
+            className="px-3 py-1.5 rounded-xl bg-white border border-stone-200 text-xs font-bold text-stone-800 inline-flex items-center gap-1.5 shadow-2xs"
           >
             {wifiCopied ? (
               <>
-                <Check className="w-3 h-3 text-emerald-600" />
-                <span className="text-emerald-700">
-                  {bi(lang, 'Copied', 'کاپی ہو گیا')}
-                </span>
+                <Check className="w-3.5 h-3.5 text-emerald-600" />
+                <span className="text-emerald-700">{bi(lang, 'Copied', 'کاپی')}</span>
               </>
             ) : (
               <>
-                <Copy className="w-3 h-3" />
+                <Copy className="w-3.5 h-3.5" />
                 <span>{bi(lang, 'Copy', 'کاپی')}</span>
               </>
             )}
@@ -102,10 +96,11 @@ export const GuestZoneTab: React.FC<GuestZoneTabProps> = ({
         </div>
       </div>
 
-      <div className="bg-white border border-gray-200 rounded-2xl p-4 flex items-center gap-4">
+      {/* Loyalty Rewards Ring Card */}
+      <div className="bg-white border border-stone-200/80 rounded-3xl p-4 shadow-[0_1px_3px_rgba(0,0,0,0.04)] flex items-center gap-4">
         <div className="relative w-16 h-16 shrink-0 flex items-center justify-center">
           <svg className="w-16 h-16 -rotate-90" viewBox="0 0 100 100">
-            <circle cx="50" cy="50" r="42" fill="none" stroke="#E5E7EB" strokeWidth="10" />
+            <circle cx="50" cy="50" r="42" fill="none" stroke="#E7E5E4" strokeWidth="10" />
             <circle
               cx="50"
               cy="50"
@@ -118,20 +113,21 @@ export const GuestZoneTab: React.FC<GuestZoneTabProps> = ({
               strokeDashoffset={`${2 * Math.PI * 42 * (1 - rewardPct / 100)}`}
             />
           </svg>
-          <span className="absolute text-xs font-bold font-mono tabular-nums">
+          <span className="absolute text-xs font-extrabold font-mono tabular-nums text-stone-900">
             {table.rewards.points}
           </span>
         </div>
-        <div className="flex-1 min-w-0 space-y-1">
-          <div className="text-xs font-bold text-gray-900">
+        <div className="flex-1 min-w-0 space-y-1.5">
+          <div className={`text-xs font-extrabold text-stone-900 ${isUr ? 'font-urdu leading-[1.8]' : ''}`}>
             {bi(lang, table.rewards.rewardName, 'مفت چوکو لاوا کیک انعام')}
           </div>
-          <div className="text-[11px] text-gray-500">
+          <div className="text-[11px] text-stone-500">
             {table.rewards.points >= table.rewards.nextRewardAt
-              ? bi(lang, 'Reward unlocked!', 'انعام حاصل کریں!')
+              ? bi(lang, 'Ready to redeem!', 'انعام تیار ہے!')
               : `${table.rewards.nextRewardAt - table.rewards.points} pts left`}
           </div>
           <button
+            type="button"
             disabled={table.rewards.points < table.rewards.nextRewardAt}
             onClick={() =>
               apiCall(
@@ -141,34 +137,37 @@ export const GuestZoneTab: React.FC<GuestZoneTabProps> = ({
                 'Free dessert redeemed!'
               )
             }
-            className="px-3 py-1.5 rounded-lg bg-[#8B1E3F] text-white text-[11px] font-semibold disabled:bg-gray-100 disabled:text-gray-400"
+            className="px-4 py-1.5 rounded-xl bg-[#8B1E3F] text-white text-xs font-bold disabled:bg-stone-100 disabled:text-stone-400"
           >
             {bi(lang, 'Redeem', 'حاصل کریں')}
           </button>
         </div>
       </div>
 
-      <div className="bg-white border border-gray-200 rounded-2xl p-4 space-y-3">
+      {/* Tic-Tac-Toe Mini Game */}
+      <div className="bg-white border border-stone-200/80 rounded-3xl p-4 shadow-[0_1px_3px_rgba(0,0,0,0.04)] space-y-3.5">
         <div className="flex items-center justify-between">
-          <span className="text-xs font-bold text-gray-900">
-            {bi(lang, 'Tic-Tac-Toe', 'ٹک ٹیک ٹو گیم')}
+          <span className={`text-sm font-extrabold text-stone-900 ${isUr ? 'font-urdu leading-[1.8]' : ''}`}>
+            {bi(lang, 'Tic-Tac-Toe', 'ٹک ٹیک ٹو')}
           </span>
-          <div className="inline-flex bg-gray-100 p-0.5 rounded-lg">
+          <div className="inline-flex bg-stone-100 p-0.5 rounded-xl">
             <button
+              type="button"
               onClick={() => setGameMode('vs_bot')}
-              className={`px-2 py-1 text-[11px] font-semibold rounded-md ${
-                gameMode === 'vs_bot' ? 'bg-white text-gray-900 shadow-xs' : 'text-gray-500'
+              className={`px-2.5 py-1 text-[11px] font-bold rounded-lg ${
+                gameMode === 'vs_bot' ? 'bg-white text-stone-900 shadow-2xs' : 'text-stone-500'
               }`}
             >
-              {bi(lang, 'vs Bot', 'بوٹ')}
+              {bi(lang, 'Bot', 'بوٹ')}
             </button>
             <button
+              type="button"
               onClick={() => setGameMode('pvp_tables')}
-              className={`px-2 py-1 text-[11px] font-semibold rounded-md ${
-                gameMode === 'pvp_tables' ? 'bg-white text-gray-900 shadow-xs' : 'text-gray-500'
+              className={`px-2.5 py-1 text-[11px] font-bold rounded-lg ${
+                gameMode === 'pvp_tables' ? 'bg-white text-stone-900 shadow-2xs' : 'text-stone-500'
               }`}
             >
-              {bi(lang, 'vs Table', 'دوسری ٹیبل')}
+              {bi(lang, 'Table', 'ٹیبل')}
             </button>
           </div>
         </div>
@@ -178,7 +177,7 @@ export const GuestZoneTab: React.FC<GuestZoneTabProps> = ({
             <select
               value={opponentTable}
               onChange={(e) => setOpponentTable(e.target.value)}
-              className="border border-gray-200 rounded-md px-2 py-1 text-xs bg-gray-50"
+              className="border border-stone-200 rounded-xl px-2.5 py-1.5 text-xs bg-stone-50"
             >
               {state.tables
                 .filter((t) => t.id !== table.id)
@@ -192,11 +191,12 @@ export const GuestZoneTab: React.FC<GuestZoneTabProps> = ({
               {(['X', 'O'] as const).map((sym) => (
                 <button
                   key={sym}
+                  type="button"
                   onClick={() => setPlayerSymbol(sym)}
-                  className={`w-6 h-6 rounded text-xs font-bold ${
+                  className={`w-7 h-7 rounded-lg text-xs font-bold ${
                     playerSymbol === sym
                       ? 'bg-[#8B1E3F] text-white'
-                      : 'bg-gray-100 text-gray-600'
+                      : 'bg-stone-100 text-stone-600'
                   }`}
                 >
                   {sym}
@@ -206,33 +206,35 @@ export const GuestZoneTab: React.FC<GuestZoneTabProps> = ({
           </div>
         )}
 
-        <div className="grid grid-cols-3 gap-2 max-w-[200px] mx-auto">
+        <div className="grid grid-cols-3 gap-2.5 max-w-[216px] mx-auto">
           {activeGame.board.map((cell, idx) => (
             <button
               key={idx}
+              type="button"
               onClick={() => handleGameCell(idx)}
-              className="h-14 rounded-xl border border-gray-200 bg-gray-50 hover:bg-gray-100 flex items-center justify-center text-xl font-extrabold"
+              className="h-16 rounded-2xl border border-stone-200/80 bg-stone-50 hover:bg-stone-100 flex items-center justify-center text-2xl font-extrabold active:scale-95 transition-transform"
             >
               {cell === 'X' && <span className="text-[#8B1E3F]">X</span>}
-              {cell === 'O' && <span className="text-gray-800">O</span>}
+              {cell === 'O' && <span className="text-stone-800">O</span>}
             </button>
           ))}
         </div>
 
-        <div className="flex items-center justify-between text-xs pt-2 border-t border-gray-100">
-          <span className="font-semibold text-gray-700">
+        <div className="flex items-center justify-between text-xs pt-2 border-t border-stone-100">
+          <span className="font-bold text-stone-700">
             {activeGame.winner === 'draw'
-              ? bi(lang, 'Draw!', 'میچ برابر!')
+              ? bi(lang, 'Draw!', 'برابر!')
               : activeGame.winner
               ? `${activeGame.winner} wins!`
               : `${bi(lang, 'Turn', 'باری')}: ${activeGame.turn}`}
           </span>
           <button
+            type="button"
             onClick={handleResetGame}
-            className="inline-flex items-center gap-1 text-xs font-semibold text-[#8B1E3F]"
+            className="inline-flex items-center gap-1.5 text-xs font-bold text-[#8B1E3F]"
           >
-            <RefreshCw className="w-3 h-3" />
-            <span>{bi(lang, 'Reset', 'نیا راؤنڈ')}</span>
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>{bi(lang, 'Reset', 'دوبارہ')}</span>
           </button>
         </div>
       </div>

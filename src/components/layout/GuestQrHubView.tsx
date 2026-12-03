@@ -24,6 +24,7 @@ interface GuestQrHubViewProps {
   onRetryConnection: () => Promise<boolean>;
   pushToast?: (tone: ToastTone, text: string) => void;
   soundEnabled?: boolean;
+  setGuestTokenForTable?: (tableId: string, token: string | null) => void;
 }
 
 export const GuestQrHubView: React.FC<GuestQrHubViewProps> = ({
@@ -43,7 +44,9 @@ export const GuestQrHubView: React.FC<GuestQrHubViewProps> = ({
   onRetryConnection,
   pushToast,
   soundEnabled,
+  setGuestTokenForTable,
 }) => {
+  const selectedTableObj = state.tables.find((t) => t.id === guestTableId);
   return (
     <div className="max-w-5xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
       {/* Left: Table QR Card & How It Works */}
@@ -88,8 +91,14 @@ export const GuestQrHubView: React.FC<GuestQrHubViewProps> = ({
                 Scan &amp; Order · {guestTableId}
               </div>
               <div className="text-xs text-gray-500">
-                No app install · No login required
+                Protected Table Lock · Waiter Approval or 4-Digit Code
               </div>
+              {selectedTableObj?.tablePin && (
+                <div className="mt-2 inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-amber-50 border border-amber-200 text-xs font-bold text-amber-900">
+                  <span>Active Table Code:</span>
+                  <span className="font-mono tracking-widest text-sm">{selectedTableObj.tablePin}</span>
+                </div>
+              )}
             </div>
           </div>
 
@@ -202,6 +211,7 @@ export const GuestQrHubView: React.FC<GuestQrHubViewProps> = ({
           onRetryConnection={onRetryConnection}
           pushToast={pushToast}
           soundEnabled={soundEnabled}
+          setGuestTokenForTable={setGuestTokenForTable}
         />
       </div>
     </div>

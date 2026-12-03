@@ -1,15 +1,18 @@
 import { NextFunction, Request, Response } from 'express';
-import { store, verifyStaffToken } from '../store';
+import { store, verifyGuestToken, verifyStaffToken } from '../store';
 import { Permission } from '../../src/types/restaurant';
 
 export interface AuthedRequest extends Request {
   staffId?: string;
   deviceId?: string | null;
+  isStaffPreview?: boolean;
+  guestTableId?: string;
 }
 
 export type BroadcastFn = (eventType: string, meta?: Record<string, unknown>) => void;
 
 export const DEVICE_COOKIE_NAME = 'sg_device_token';
+export const GUEST_COOKIE_NAME = 'sg_guest_token';
 
 export function parseCookies(req: Request): Record<string, string> {
   const header = req.headers.cookie;
@@ -56,6 +59,38 @@ export function clearDeviceCookie(res: Response, req: Request) {
   const https = isHttpsRequest(req);
   const parts = [
     `${DEVICE_COOKIE_NAME}=`,
+    'Path=/',
+    'HttpOnly',
+    'Max-Age=0',
+  ];
+  if (https) {
+    parts.push('Secure', 'SameSite=None', 'Partitioned');
+  } else {
+    parts.push('SameSite=Lax');
+  }
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+export function setGuestCookie(res: Response, req: Request, token: string) {
+  const https = isHttpsRequest(req);
+  const parts = [
+    `${GUEST_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    'Max-Age=43200', // 12 hours max single meal visit
+  ];
+  if (https) {
+    parts.push('Secure', 'SameSite=None', 'Partitioned');
+  } else {
+    parts.push('SameSite=Lax');
+  }
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+export function clearGuestCookie(res: Response, req: Request) {
+  const https = isHttpsRequest(req);
+  const parts = [
+    `${GUEST_COOKIE_NAME}=`,
     'Path=/',
     'HttpOnly',
     'Max-Age=0',
@@ -136,6 +171,88 @@ export function requireStaffPermission(permission?: Permission) {
     req.deviceId = verified.deviceId;
     next();
   };
+}
+
+export function extractVerifiedGuestSession(
+  req: Request,
+  expectedTableId?: string
+): { valid: boolean; isStaffPreview: boolean; tableId?: string; sessionId?: string } {
+  const staffBearer = extractBearerVerified(req);
+  if (staffBearer) {
+    return { valid: true, isStaffPreview: true, tableId: expectedTableId };
+  }
+  const headerToken = String(req.headers['x-guest-token'] || '').trim();
+  const cookies = parseCookies(req);
+  const cookieToken = cookies[GUEST_COOKIE_NAME] || '';
+  const candidates = [headerToken, cookieToken].filter(Boolean);
+  for (const token of candidates) {
+    const parsed = verifyGuestToken(token);
+    if (!parsed) continue;
+    if (expectedTableId && parsed.tableId !== expectedTableId) continue;
+    if (store.verifyGuestTableSession(parsed.tableId, parsed.sessionId, parsed.accessNonce)) {
+      return {
+        valid: true,
+        isStaffPreview: false,
+        tableId: parsed.tableId,
+        sessionId: parsed.sessionId,
+      };
+    }
+  }
+  return { valid: false, isStaffPreview: false };
+}
+
+export function requireValidGuestOrStaffSession(
+  req: AuthedRequest,
+  res: Response,
+  next: NextFunction
+) {
+  const targetTableId = String(
+    req.body?.tableId || req.body?.tableA || req.query?.tableId || ''
+  ).trim();
+  const staffBearer = extractBearerVerified(req);
+  if (staffBearer) {
+    req.staffId = staffBearer.staffId;
+    req.deviceId = staffBearer.deviceId;
+    req.isStaffPreview = true;
+    req.guestTableId = targetTableId || undefined;
+    next();
+    return;
+  }
+
+  const pubState = store.getGuestSafeState();
+  const targetTable = pubState.tables.find((t) => t.id === targetTableId);
+  if (targetTable?.guestAccessLocked) {
+    res.status(403).json({
+      code: 'SESSION_LOCKED',
+      error: 'This table QR access is locked by staff. Ask your waiter to unlock.',
+    });
+    return;
+  }
+
+  const lockRequired = pubState.settings.requireTableSessionLock !== false;
+  if (!lockRequired) {
+    next();
+    return;
+  }
+
+  if (!targetTableId) {
+    res.status(400).json({ error: 'Table ID is required.' });
+    return;
+  }
+
+  const guestCheck = extractVerifiedGuestSession(req, targetTableId);
+  if (!guestCheck.valid) {
+    res.status(403).json({
+      code: 'SESSION_LOCKED',
+      error:
+        'Your table session has ended or is not activated yet. Ask your waiter for the 4-digit Table Code or tap Request Activation.',
+    });
+    return;
+  }
+
+  req.isStaffPreview = false;
+  req.guestTableId = guestCheck.tableId;
+  next();
 }
 
 export function requirePrimaryOwner(req: AuthedRequest, res: Response, next: NextFunction) {

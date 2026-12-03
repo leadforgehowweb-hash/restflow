@@ -1,4 +1,6 @@
+import crypto from 'crypto';
 import { InventoryLog, Order, PaymentRecord, TableState } from '../../../src/types/restaurant';
+import { generateTablePin } from '../crypto';
 
 export function createInitialTableZones(): string[] {
   return [
@@ -173,7 +175,15 @@ export function createInitialTables(now: number, min: number): TableState[] {
     });
   }
 
-  return tables;
+  return tables.map((t) => ({
+    ...t,
+    tablePin: t.tablePin || generateTablePin(),
+    guestSessionNonce: t.guestSessionNonce || crypto.randomBytes(6).toString('hex'),
+    guestAccessEpoch: t.guestAccessEpoch ?? 1,
+    guestAccessLocked: false,
+    guestCheckInRequest: null,
+    approvedCheckInRequestId: null,
+  }));
 }
 
 export function createInitialOrders(now: number, min: number, hr: number): Order[] {

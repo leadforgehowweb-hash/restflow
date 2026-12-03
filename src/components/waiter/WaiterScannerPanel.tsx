@@ -178,8 +178,10 @@ export const WaiterScannerPanel: React.FC<WaiterScannerPanelProps> = ({
                 className={`p-2.5 rounded-lg border text-xs ${
                   t.waiterCall.active
                     ? 'border-red-300 bg-red-50'
+                    : t.guestCheckInRequest?.status === 'pending'
+                    ? 'border-amber-300 bg-amber-50'
                     : t.status === 'waiting_order'
-                    ? 'border-amber-200 bg-amber-50'
+                    ? 'border-blue-300 bg-blue-50'
                     : t.status === 'occupied'
                     ? 'border-gray-200 bg-gray-50'
                     : 'border-gray-200 bg-white'
@@ -191,10 +193,21 @@ export const WaiterScannerPanel: React.FC<WaiterScannerPanelProps> = ({
                     {t.zone}
                   </span>
                 </div>
-                <div className="text-[11px] text-gray-600 mt-0.5 capitalize">
-                  {t.waiterCall.active
-                    ? 'Alert Active!'
-                    : t.status.replace('_', ' ')}
+                <div className="flex items-center justify-between gap-1 mt-1">
+                  <span className="text-[11px] text-gray-600 capitalize truncate">
+                    {t.waiterCall.active
+                      ? 'Alert Active!'
+                      : t.guestCheckInRequest?.status === 'pending'
+                      ? 'Unlock Req'
+                      : t.guestAccessLocked
+                      ? 'Paused'
+                      : t.status.replace('_', ' ')}
+                  </span>
+                  {t.tablePin && (
+                    <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-white border border-gray-200 text-gray-800 shrink-0">
+                      PIN {t.tablePin}
+                    </span>
+                  )}
                 </div>
               </div>
             ))}

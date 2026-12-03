@@ -174,6 +174,60 @@ export function registerFloorKdsMenuRoutes(app: Express, broadcastState: Broadca
     res.json({ ok: true, state: store.getScopedStateForStaff(req.staffId!) });
   });
 
+  app.post(
+    '/api/tables/:id/checkin-decision',
+    requireStaffPermission('floor:manage'),
+    (req: AuthedRequest, res) => {
+      const approve = Boolean(req.body?.approve);
+      const result = store.decideGuestCheckIn(req.params.id, approve);
+      if (!result.ok) {
+        res.status(404).json({ error: result.error });
+        return;
+      }
+      broadcastState('table:checkin_decided', { tableId: req.params.id, approve });
+      res.json({
+        ok: true,
+        approved: result.approved,
+        state: store.getScopedStateForStaff(req.staffId!),
+      });
+    }
+  );
+
+  app.post(
+    '/api/tables/:id/rotate-lock',
+    requireStaffPermission('floor:manage'),
+    (req: AuthedRequest, res) => {
+      const lockOnly = Boolean(req.body?.lockOnly);
+      const unlock = Boolean(req.body?.unlock);
+      const result = store.rotateTableAccess(req.params.id, { lockOnly, unlock });
+      if (!result.ok) {
+        res.status(404).json({ error: result.error });
+        return;
+      }
+      broadcastState('table:lock_updated', { tableId: req.params.id, locked: result.locked });
+      res.json({
+        ok: true,
+        tablePin: result.tablePin,
+        locked: result.locked,
+        state: store.getScopedStateForStaff(req.staffId!),
+      });
+    }
+  );
+
+  app.post(
+    '/api/settings/table-lock',
+    requireStaffPermission('menu:edit'),
+    (req: AuthedRequest, res) => {
+      const enabled = store.setRequireTableSessionLock(Boolean(req.body?.enabled));
+      broadcastState('settings:table_lock_updated', { enabled });
+      res.json({
+        ok: true,
+        requireTableSessionLock: enabled,
+        state: store.getScopedStateForStaff(req.staffId!),
+      });
+    }
+  );
+
   app.post('/api/tables/:id/message', requireStaffPermission(), (req: AuthedRequest, res) => {
     const canMsg =
       store.isPrimaryOwner(req.staffId!) ||

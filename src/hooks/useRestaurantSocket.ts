@@ -27,7 +27,13 @@ export interface ToastMessage {
 
 export interface AppNotification {
   id: string;
-  kind: 'mobile_order' | 'waiter_call' | 'order_ready' | 'guest_message' | 'order_status';
+  kind:
+    | 'mobile_order'
+    | 'waiter_call'
+    | 'order_ready'
+    | 'guest_message'
+    | 'order_status'
+    | 'table_checkin';
   title: string;
   body: string;
   tableId?: string;
@@ -78,8 +84,9 @@ export function useRestaurantSocket() {
     'default' | 'granted' | 'denied' | 'unsupported'
   >(() => getBrowserNotificationStatus());
 
-  // Bearer session token stays strictly in React memory (never persisted to localStorage)
+  // Bearer session token & guest table tokens stay strictly in React memory (never persisted to localStorage)
   const tokenRef = useRef<string | null>(null);
+  const guestTokensRef = useRef<Record<string, string>>({});
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimer = useRef<number | null>(null);
   const wsFailedCountRef = useRef(0);
@@ -92,6 +99,15 @@ export function useRestaurantSocket() {
   const seenPendingOrderIdsRef = useRef<Set<string>>(new Set());
   const seenReadyOrderIdsRef = useRef<Set<string>>(new Set());
   const seenWaiterCallTsRef = useRef<Map<string, number>>(new Map());
+  const seenCheckInReqTsRef = useRef<Map<string, number>>(new Map());
+
+  const setGuestTokenForTable = useCallback((tableId: string, token: string | null) => {
+    if (token) {
+      guestTokensRef.current[tableId] = token;
+    } else {
+      delete guestTokensRef.current[tableId];
+    }
+  }, []);
 
   useEffect(() => {
     bindAudioUnlockListener();
@@ -197,12 +213,18 @@ export function useRestaurantSocket() {
       const activeCalls = (nextState.tables || []).filter(
         (t) => t.waiterCall.active && t.waiterCall.requestedAt
       );
+      const pendingCheckIns = (nextState.tables || []).filter(
+        (t) => t.guestCheckInRequest?.status === 'pending' && t.guestCheckInRequest.requestedAt
+      );
 
       if (!staffBaselineSeededRef.current) {
         seenPendingOrderIdsRef.current = new Set(pendingOrders.map((o) => o.id));
         seenReadyOrderIdsRef.current = new Set(readyOrders.map((o) => o.id));
         seenWaiterCallTsRef.current = new Map(
           activeCalls.map((t) => [t.id, t.waiterCall.requestedAt || 0])
+        );
+        seenCheckInReqTsRef.current = new Map(
+          pendingCheckIns.map((t) => [t.id, t.guestCheckInRequest?.requestedAt || 0])
         );
         staffBaselineSeededRef.current = true;
         return;
@@ -273,6 +295,31 @@ export function useRestaurantSocket() {
         }
       }
       seenReadyOrderIdsRef.current = nextReadySet;
+
+      // Detect new Guest Table Activation Requests
+      const nextCheckInMap = new Map<string, number>();
+      for (const tbl of pendingCheckIns) {
+        const ts = tbl.guestCheckInRequest?.requestedAt || 0;
+        nextCheckInMap.set(tbl.id, ts);
+        const prevTs = seenCheckInReqTsRef.current.get(tbl.id);
+        if (prevTs !== ts) {
+          const guestCount = tbl.guestCheckInRequest?.guestCount;
+          const title = `Table Unlock Request · ${tbl.label}`;
+          const body = `${
+            guestCount ? `${guestCount} guests` : 'Guest'
+          } scanned QR — tap Approve if physically seated.`;
+          pushNotification({
+            kind: 'table_checkin',
+            title,
+            body,
+            tableId: tbl.id,
+          });
+          pushToast('mobile', `🔓 ${tbl.label} wants to activate QR Menu — check Floor/Waiter`);
+          playAlertChime('order', soundEnabledRef.current);
+          sendBrowserNotification(title, body, `checkin-${tbl.id}-${ts}`);
+        }
+      }
+      seenCheckInReqTsRef.current = nextCheckInMap;
     },
     [pushNotification, pushToast]
   );
@@ -807,17 +854,31 @@ export function useRestaurantSocket() {
         if (tokenRef.current) {
           headers.Authorization = `Bearer ${tokenRef.current}`;
         }
+        const reqTableId =
+          body && typeof body === 'object'
+            ? String(
+                (body as Record<string, unknown>).tableId ||
+                  (body as Record<string, unknown>).tableA ||
+                  ''
+              ).trim()
+            : '';
+        if (reqTableId && guestTokensRef.current[reqTableId]) {
+          headers['X-Guest-Token'] = guestTokensRef.current[reqTableId];
+        }
         const res = await fetch(url, {
           method,
           credentials: 'same-origin',
           headers,
           body: body !== undefined ? JSON.stringify(body) : undefined,
         });
-        const parsed = await parseJsonSafe<T & { error?: string; state?: PublicRestaurantState }>(res);
+        const parsed = await parseJsonSafe<T & { error?: string; code?: string; state?: PublicRestaurantState }>(res);
         if (!parsed.ok || !parsed.data) {
           if (res.status === 401 && tokenRef.current) {
             tokenRef.current = null;
             setActiveStaff(null);
+          }
+          if (res.status === 403 && parsed.data?.code === 'SESSION_LOCKED' && reqTableId) {
+            delete guestTokensRef.current[reqTableId];
           }
           const errMsg = parsed.errorText || 'Action failed.';
           pushToast('error', errMsg);
@@ -900,5 +961,6 @@ export function useRestaurantSocket() {
     markNotificationRead,
     markAllNotificationsRead,
     clearNotifications,
+    setGuestTokenForTable,
   };
 }

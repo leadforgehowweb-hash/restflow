@@ -45,22 +45,22 @@ export const GuestWaiterTab: React.FC<GuestWaiterTabProps> = ({
   setSubmittingWaiterReview,
   apiCall,
 }) => {
+  const isUr = lang === 'ur';
+
   return (
-    <div className="space-y-3">
-      <div className="bg-white border border-gray-200 rounded-2xl p-5 text-center space-y-4">
-        <div className="w-14 h-14 rounded-full mx-auto flex items-center justify-center bg-[#8B1E3F]/10 text-[#8B1E3F]">
+    <div className="space-y-4 pb-2">
+      {/* Call Waiter Card */}
+      <div className="bg-white border border-stone-200/80 rounded-3xl p-5 shadow-[0_1px_3px_rgba(0,0,0,0.04)] text-center space-y-4">
+        <div className="w-14 h-14 rounded-2xl mx-auto flex items-center justify-center bg-rose-50 text-[#8B1E3F]">
           <BellRing className="w-6 h-6" />
         </div>
+
         <div>
-          <h3 className="text-sm font-bold text-gray-900">
-            {bi(lang, `Call Waiter (${table.label})`, 'ویٹر کو ٹیبل پر بلائیں')}
+          <h3 className={`text-base font-extrabold text-stone-900 ${isUr ? 'font-urdu leading-[1.9]' : ''}`}>
+            {bi(lang, 'Call Waiter', 'ویٹر بلائیں')}
           </h3>
-          <p className="text-xs text-gray-500 mt-0.5">
-            {bi(
-              lang,
-              'Tap below to alert your assigned waiter directly.',
-              'فوری مدد کے لیے وجہ منتخب کریں اور بٹن دبائیں۔'
-            )}
+          <p className={`text-xs text-stone-500 mt-0.5 ${isUr ? 'font-urdu leading-[1.8]' : ''}`}>
+            {bi(lang, 'Select what you need', 'اپنی ضرورت منتخب کریں')}
           </p>
         </div>
 
@@ -72,51 +72,38 @@ export const GuestWaiterTab: React.FC<GuestWaiterTabProps> = ({
             'Bill assistance',
           ].map((reason) => {
             const urR = URDU_WAITER_REASONS[reason] || reason;
+            const active = waiterReason === reason;
             return (
               <button
                 key={reason}
+                type="button"
                 onClick={() => setWaiterReason(reason)}
-                className={`p-2 rounded-lg text-[11px] font-semibold border ${
-                  waiterReason === reason
+                className={`min-h-[44px] px-3 py-2 rounded-2xl text-xs font-bold border transition-colors ${
+                  active
                     ? 'border-[#8B1E3F] bg-[#8B1E3F]/5 text-[#8B1E3F]'
-                    : 'border-gray-200 text-gray-600'
-                }`}
+                    : 'border-stone-200 text-stone-600 hover:bg-stone-50'
+                } ${isUr ? 'font-urdu leading-[1.8]' : ''}`}
               >
-                <div>{lang === 'ur' ? urR : reason}</div>
-                {lang === 'bilingual' && (
-                  <div className="text-[10px] opacity-80 mt-0.5">{urR}</div>
-                )}
+                {isUr ? urR : reason}
               </button>
             );
           })}
         </div>
 
         {table.waiterCall.active ? (
-          <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs">
+          <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs space-y-1">
             <div className="font-bold text-amber-900">
               {table.waiterCall.guestConfirmed === 'no'
-                ? bi(
-                    lang,
-                    'Re-alerted all waiters! Free waiter coming urgently',
-                    'تمام ویٹرز کو دوبارہ فوری الرٹ بھیج دیا گیا ہے'
-                  )
-                : bi(
-                    lang,
-                    'Alert sent to all active waiters · Timer Running',
-                    'تمام ویٹرز کو الرٹ بھیج دیا گیا ہے · ٹائمر جاری'
-                  )}
+                ? bi(lang, 'Re-alerted urgently', 'دوبارہ فوری الرٹ بھیج دیا گیا')
+                : bi(lang, 'Waiter notified', 'ویٹر کو اطلاع بھیج دی گئی')}
             </div>
-            <div className="font-mono text-amber-800 mt-0.5 text-sm font-bold">
+            <div className="font-mono text-amber-800 text-base font-extrabold">
               {formatElapsed(waiterWaitElapsed)}
             </div>
           </div>
         ) : table.waiterCall.arrived ? (
           (() => {
             const wName = table.waiterCall.arrivedByStaffName || 'Waiter';
-            const wCode =
-              table.waiterCall.arrivedByEmployeeCode ||
-              table.waiterCall.arrivedByStaffId ||
-              'STAFF';
             const wPhoto = table.waiterCall.arrivedByPhotoUrl;
             const initials = wName
               .split(/\s+/)
@@ -125,8 +112,8 @@ export const GuestWaiterTab: React.FC<GuestWaiterTabProps> = ({
               .join('');
 
             return (
-              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs space-y-2.5 text-left">
-                <div className="flex items-center gap-2.5">
+              <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs space-y-3 text-left">
+                <div className="flex items-center gap-3">
                   {wPhoto ? (
                     <img
                       src={wPhoto}
@@ -139,29 +126,16 @@ export const GuestWaiterTab: React.FC<GuestWaiterTabProps> = ({
                     </div>
                   )}
                   <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-extrabold text-emerald-950">{wName}</span>
-                      <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-800 text-white">
-                        ID: {wCode}
-                      </span>
-                    </div>
-                    <div className="text-[11px] font-semibold text-emerald-800 mt-0.5">
+                    <div className="font-extrabold text-emerald-950">{wName}</div>
+                    <div className="text-[11px] font-medium text-emerald-800">
                       {table.waiterCall.guestConfirmed === 'yes'
-                        ? bi(
-                            lang,
-                            'Confirmed: Waiter arrived · Timer Stopped',
-                            'تصدیق ہوگئی: ویٹر پہنچ گئے · ٹائمر بند'
-                          )
-                        : bi(
-                            lang,
-                            'Accepted your call and coming to your table! Confirm Yes/No below.',
-                            'آپ کی کال قبول کر لی ہے اور آپ کی میز پر آ رہے ہیں! نیچے ہاں/نہیں کنفرم کریں۔'
-                          )}
+                        ? bi(lang, 'Confirmed arrived', 'تصدیق ہوگئی')
+                        : bi(lang, 'On the way to your table', 'آپ کی میز پر آ رہے ہیں')}
                     </div>
                   </div>
                 </div>
                 {table.waiterCall.guestConfirmed === null && (
-                  <div className="grid grid-cols-2 gap-2 pt-0.5">
+                  <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
                       onClick={() =>
@@ -172,9 +146,9 @@ export const GuestWaiterTab: React.FC<GuestWaiterTabProps> = ({
                           'Confirmed!'
                         )
                       }
-                      className="py-2 rounded-lg bg-emerald-700 text-white text-xs font-bold"
+                      className="min-h-[40px] rounded-xl bg-emerald-700 text-white text-xs font-bold"
                     >
-                      {bi(lang, 'Yes, Arrived', 'ہاں، آ گئے')}
+                      {bi(lang, 'Arrived', 'آ گئے')}
                     </button>
                     <button
                       type="button"
@@ -186,9 +160,9 @@ export const GuestWaiterTab: React.FC<GuestWaiterTabProps> = ({
                           'Waiter alerted again!'
                         )
                       }
-                      className="py-2 rounded-lg bg-white border border-red-300 text-red-700 text-xs font-bold"
+                      className="min-h-[40px] rounded-xl bg-white border border-red-200 text-red-700 text-xs font-bold"
                     >
-                      {bi(lang, 'No, Not Yet', 'نہیں آئے')}
+                      {bi(lang, 'Not Yet', 'ابھی نہیں')}
                     </button>
                   </div>
                 )}
@@ -198,6 +172,7 @@ export const GuestWaiterTab: React.FC<GuestWaiterTabProps> = ({
         ) : null}
 
         <button
+          type="button"
           onClick={() =>
             apiCall(
               '/api/guest/call-waiter',
@@ -206,28 +181,19 @@ export const GuestWaiterTab: React.FC<GuestWaiterTabProps> = ({
               `Waiter pinged for ${table.label}.`
             )
           }
-          className="w-full min-h-[44px] rounded-xl bg-[#8B1E3F] text-white text-xs font-bold hover:bg-[#731834]"
+          className="w-full min-h-[46px] rounded-2xl bg-[#8B1E3F] hover:bg-[#731834] text-white text-xs font-bold active:scale-[0.99] transition-all"
         >
           {table.waiterCall.active
-            ? bi(lang, 'Ping Waiter Again', 'دوبارہ اطلاع دیں')
+            ? bi(lang, 'Ping Again', 'دوبارہ بلائیں')
             : bi(lang, 'Call Waiter Now', 'ابھی ویٹر بلائیں')}
         </button>
       </div>
 
-      {/* Guest Waiter Review Card */}
-      <div className="bg-white border border-gray-200 rounded-2xl p-4 space-y-3">
-        <div>
-          <h4 className="text-xs font-bold text-gray-900">
-            {bi(lang, 'Rate & Review Your Waiter', 'ویٹر کی سروس کا ریویو دیں')}
-          </h4>
-          <p className="text-[11px] text-gray-500 mt-0.5">
-            {bi(
-              lang,
-              'Your review helps reward top-performing waiters.',
-              'آپ کا ریویو اچھے ویٹر کو انعام دلوانے میں مدد کرتا ہے۔'
-            )}
-          </p>
-        </div>
+      {/* Rate Waiter Card */}
+      <div className="bg-white border border-stone-200/80 rounded-3xl p-4 shadow-[0_1px_3px_rgba(0,0,0,0.04)] space-y-3">
+        <h4 className={`text-sm font-extrabold text-stone-900 ${isUr ? 'font-urdu leading-[1.9]' : ''}`}>
+          {bi(lang, 'Rate Your Waiter', 'ویٹر کی سروس کو ریٹ کریں')}
+        </h4>
 
         {waiterOptions.length > 0 && (
           <select
@@ -236,7 +202,7 @@ export const GuestWaiterTab: React.FC<GuestWaiterTabProps> = ({
               setWaiterReviewWaiterId(e.target.value);
               setWaiterReviewDone(null);
             }}
-            className="w-full text-xs font-semibold border border-gray-200 rounded-lg px-2.5 py-2 bg-gray-50"
+            className="w-full h-10 text-xs font-semibold border border-stone-200 rounded-xl px-3 bg-stone-50"
             aria-label="Select waiter to review"
           >
             {waiterOptions.map((w) => (
@@ -247,7 +213,7 @@ export const GuestWaiterTab: React.FC<GuestWaiterTabProps> = ({
           </select>
         )}
 
-        <div className="flex items-center justify-center gap-1.5 py-1">
+        <div className="flex items-center justify-center gap-2 py-1">
           {[1, 2, 3, 4, 5].map((star) => (
             <button
               key={star}
@@ -257,10 +223,10 @@ export const GuestWaiterTab: React.FC<GuestWaiterTabProps> = ({
               aria-label={`Rate ${star} stars`}
             >
               <Star
-                className={`w-6 h-6 ${
+                className={`w-7 h-7 ${
                   star <= waiterReviewRating
                     ? 'fill-amber-400 text-amber-500'
-                    : 'text-gray-300'
+                    : 'text-stone-300'
                 }`}
               />
             </button>
@@ -279,7 +245,9 @@ export const GuestWaiterTab: React.FC<GuestWaiterTabProps> = ({
                 key={chip.en}
                 type="button"
                 onClick={() => setWaiterReviewComment(txt)}
-                className="px-2.5 py-1 rounded-lg bg-gray-100 hover:bg-gray-200 text-[10px] font-medium text-gray-700"
+                className={`px-3 py-1.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-[11px] font-semibold text-stone-700 ${
+                  isUr ? 'font-urdu leading-[1.6]' : ''
+                }`}
               >
                 {txt}
               </button>
@@ -290,16 +258,12 @@ export const GuestWaiterTab: React.FC<GuestWaiterTabProps> = ({
         <input
           value={waiterReviewComment}
           onChange={(e) => setWaiterReviewComment(e.target.value)}
-          placeholder={
-            lang === 'ur'
-              ? 'ویٹر کے بارے میں رائے لکھیں...'
-              : 'Write quick waiter feedback...'
-          }
-          className="w-full text-xs border border-gray-200 rounded-lg px-3 py-2"
+          placeholder={isUr ? 'رائے لکھیں...' : 'Quick feedback (optional)...'}
+          className="w-full h-10 text-xs border border-stone-200 rounded-xl px-3 focus:outline-none focus:ring-2 focus:ring-[#8B1E3F]/20"
         />
 
         {waiterReviewDone && (
-          <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] font-semibold text-emerald-800 text-center">
+          <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800 text-center">
             {waiterReviewDone}
           </div>
         )}
@@ -323,20 +287,16 @@ export const GuestWaiterTab: React.FC<GuestWaiterTabProps> = ({
             setSubmittingWaiterReview(false);
             if (res.ok) {
               setWaiterReviewDone(
-                bi(
-                  lang,
-                  `Thank you! ${waiterReviewRating}★ review added to waiter count.`,
-                  'شکریہ! آپ کا ریویو ویٹر کی گنتی میں شامل ہو گیا۔'
-                )
+                bi(lang, `Thanks! ${waiterReviewRating}★ saved.`, 'شکریہ! آپ کا ریویو محفوظ ہو گیا۔')
               );
               setWaiterReviewComment('');
             }
           }}
-          className="w-full min-h-[42px] rounded-xl bg-gray-900 hover:bg-gray-800 text-white text-xs font-bold disabled:opacity-50"
+          className="w-full min-h-[44px] rounded-2xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-bold disabled:opacity-50"
         >
           {submittingWaiterReview
             ? bi(lang, 'Submitting...', 'جمع ہو رہا ہے...')
-            : bi(lang, 'Submit Waiter Review', 'ویٹر کا ریویو جمع کریں')}
+            : bi(lang, 'Submit Rating', 'ریویو جمع کریں')}
         </button>
       </div>
     </div>

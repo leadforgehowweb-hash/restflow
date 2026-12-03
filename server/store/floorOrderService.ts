@@ -11,6 +11,7 @@ import {
   PortionSize,
   TableState,
 } from '../../src/types/restaurant';
+import { generateTablePin } from './crypto';
 import { StoreContext } from './types';
 
 function buildOrderItemsFromCart(
@@ -197,12 +198,28 @@ export function createFloorOrderService(ctx: StoreContext) {
 
   const placeGuestOrder = (
     tableId: string,
-    cartItems: { menuItemId?: string; dealId?: string; size?: PortionSize; qty: number; notes?: string }[]
+    cartItems: { menuItemId?: string; dealId?: string; size?: PortionSize; qty: number; notes?: string }[],
+    options?: { isStaffPreview?: boolean }
   ): { ok: true; order: Order } | { ok: false; error: string } => {
     const table = ctx.state.tables.find((t) => t.id === tableId);
     if (!table) return { ok: false, error: 'Table not found.' };
     if (!Array.isArray(cartItems) || cartItems.length === 0) {
       return { ok: false, error: 'Order must contain at least one item.' };
+    }
+    const lockEnabled = ctx.state.settings.requireTableSessionLock !== false;
+    if (!options?.isStaffPreview && lockEnabled) {
+      if (table.status === 'free') {
+        return {
+          ok: false,
+          error: 'Table session is closed. Ask your waiter to activate your table first.',
+        };
+      }
+      if (table.guestAccessLocked) {
+        return {
+          ok: false,
+          error: 'QR ordering is locked on this table by staff.',
+        };
+      }
     }
 
     const built = buildOrderItemsFromCart(ctx, cartItems, 20);
@@ -600,6 +617,7 @@ export function createFloorOrderService(ctx: StoreContext) {
       zone?: string;
       seats?: number;
       label?: string;
+      guestAccessLocked?: boolean;
     }
   ): boolean => {
     const table = ctx.state.tables.find((t) => t.id === tableId);
@@ -607,6 +625,9 @@ export function createFloorOrderService(ctx: StoreContext) {
     if (patch.assignedWaiterId !== undefined) table.assignedWaiterId = patch.assignedWaiterId;
     if (patch.guestCount !== undefined) table.guestCount = Math.max(0, patch.guestCount);
     if (patch.guestGroupLabel !== undefined) table.guestGroupLabel = patch.guestGroupLabel;
+    if (typeof patch.guestAccessLocked === 'boolean') {
+      table.guestAccessLocked = patch.guestAccessLocked;
+    }
     if (typeof patch.zone === 'string' && patch.zone.trim()) {
       const cleanZone = patch.zone.trim();
       table.zone = cleanZone;
@@ -623,11 +644,26 @@ export function createFloorOrderService(ctx: StoreContext) {
       table.guestGroupLabel = 'Available';
       table.waiterCall = { active: false, reason: '', requestedAt: null, arrived: false, arrivedAt: null };
       table.currentSessionId = `sess-${table.id.toLowerCase()}-${Date.now().toString(36)}`;
+      table.tablePin = generateTablePin();
+      table.guestSessionNonce = crypto.randomBytes(6).toString('hex');
+      table.guestAccessEpoch = (table.guestAccessEpoch || 1) + 1;
+      table.guestAccessLocked = false;
+      table.guestCheckInRequest = null;
+      table.approvedCheckInRequestId = null;
     } else if (patch.status === 'occupied') {
+      const wasFree = table.status === 'free';
       table.status = 'occupied';
       table.seatedAt = table.seatedAt || Date.now();
       if (table.guestCount === 0) table.guestCount = 2;
       if (table.guestGroupLabel === 'Available') table.guestGroupLabel = 'Walk-in Guests';
+      if (wasFree) {
+        table.tablePin = generateTablePin();
+        table.guestSessionNonce = crypto.randomBytes(6).toString('hex');
+        table.guestAccessEpoch = (table.guestAccessEpoch || 1) + 1;
+        table.guestAccessLocked = false;
+        table.guestCheckInRequest = null;
+        table.approvedCheckInRequestId = null;
+      }
     }
     ctx.schedulePersist();
     return true;
@@ -651,6 +687,12 @@ export function createFloorOrderService(ctx: StoreContext) {
       seatedAt: null,
       qrActive: true,
       currentSessionId: `sess-${id.toLowerCase()}-${Date.now().toString(36)}`,
+      tablePin: generateTablePin(),
+      guestSessionNonce: crypto.randomBytes(6).toString('hex'),
+      guestAccessEpoch: 1,
+      guestAccessLocked: false,
+      guestCheckInRequest: null,
+      approvedCheckInRequestId: null,
       waiterCall: { active: false, reason: '', requestedAt: null, arrived: false, arrivedAt: null },
       rewards: { points: 0, nextRewardAt: 500, rewardName: 'Free Choco Lava Cake', redeemedCount: 0 },
     };
@@ -783,6 +825,12 @@ export function createFloorOrderService(ctx: StoreContext) {
             seatedAt: null,
             qrActive: true,
             currentSessionId: `sess-t${num}-1`,
+            tablePin: generateTablePin(),
+            guestSessionNonce: crypto.randomBytes(6).toString('hex'),
+            guestAccessEpoch: 1,
+            guestAccessLocked: false,
+            guestCheckInRequest: null,
+            approvedCheckInRequestId: null,
             waiterCall: { active: false, reason: '', requestedAt: null, arrived: false, arrivedAt: null },
             rewards: { points: 0, nextRewardAt: 500, rewardName: 'Free Choco Lava Cake', redeemedCount: 0 },
           });
@@ -859,6 +907,12 @@ export function createFloorOrderService(ctx: StoreContext) {
     fromTable.guestGroupLabel = 'Available';
     fromTable.waiterCall = { active: false, reason: '', requestedAt: null, arrived: false, arrivedAt: null };
     fromTable.currentSessionId = `sess-${fromTable.id.toLowerCase()}-${Date.now().toString(36)}`;
+    fromTable.tablePin = generateTablePin();
+    fromTable.guestSessionNonce = crypto.randomBytes(6).toString('hex');
+    fromTable.guestAccessEpoch = (fromTable.guestAccessEpoch || 1) + 1;
+    fromTable.guestAccessLocked = false;
+    fromTable.guestCheckInRequest = null;
+    fromTable.approvedCheckInRequestId = null;
 
     ctx.schedulePersist();
     return { ok: true, movedOrders: activeOrders.length };
@@ -1108,6 +1162,189 @@ export function createFloorOrderService(ctx: StoreContext) {
     return true;
   };
 
+  const unlockGuestWithPin = (
+    tableId: string,
+    pin: string
+  ):
+    | { ok: true; table: TableState; sessionId: string; accessNonce: string }
+    | { ok: false; error: string } => {
+    const table = ctx.state.tables.find((t) => t.id === tableId);
+    if (!table) return { ok: false, error: 'Table not found.' };
+    if (table.guestAccessLocked) {
+      return {
+        ok: false,
+        error: 'QR access on this table is locked by staff. Ask your waiter to unlock it.',
+      };
+    }
+    const cleanPin = String(pin || '').trim();
+    if (!/^\d{4}$/.test(cleanPin)) {
+      return { ok: false, error: 'Enter the 4-digit Table Code shown by your waiter.' };
+    }
+    if (cleanPin !== String(table.tablePin || '')) {
+      return {
+        ok: false,
+        error: 'Incorrect 4-digit Table Code. Check with your waiter at the restaurant.',
+      };
+    }
+    if (table.status === 'free') {
+      table.status = 'occupied';
+      table.seatedAt = Date.now();
+      table.guestCount = Math.max(1, table.guestCount || 2);
+      table.guestGroupLabel =
+        table.guestGroupLabel === 'Available' ? 'Walk-in Guests' : table.guestGroupLabel;
+    }
+    table.guestSessionNonce = table.guestSessionNonce || crypto.randomBytes(6).toString('hex');
+    table.guestCheckInRequest = null;
+    table.approvedCheckInRequestId = null;
+    ctx.schedulePersist();
+    return {
+      ok: true,
+      table,
+      sessionId: table.currentSessionId,
+      accessNonce: table.guestSessionNonce,
+    };
+  };
+
+  const requestGuestCheckIn = (
+    tableId: string,
+    guestCount?: number
+  ): { ok: true; requestId: string } | { ok: false; error: string } => {
+    const table = ctx.state.tables.find((t) => t.id === tableId);
+    if (!table) return { ok: false, error: 'Table not found.' };
+    if (table.guestAccessLocked) {
+      return { ok: false, error: 'QR ordering on this table is currently locked by staff.' };
+    }
+    const requestId = crypto.randomBytes(12).toString('hex');
+    const cleanGuests =
+      typeof guestCount === 'number' && Number.isFinite(guestCount) && guestCount > 0
+        ? Math.min(20, Math.round(guestCount))
+        : undefined;
+    table.guestCheckInRequest = {
+      requestId,
+      guestCount: cleanGuests,
+      requestedAt: Date.now(),
+      status: 'pending',
+    };
+    table.approvedCheckInRequestId = null;
+    ctx.schedulePersist();
+    return { ok: true, requestId };
+  };
+
+  const decideGuestCheckIn = (
+    tableId: string,
+    approve: boolean
+  ): { ok: true; approved: boolean } | { ok: false; error: string } => {
+    const table = ctx.state.tables.find((t) => t.id === tableId);
+    if (!table) return { ok: false, error: 'Table not found.' };
+    if (approve) {
+      if (table.status === 'free') {
+        table.status = 'occupied';
+        table.seatedAt = Date.now();
+        table.guestCount = table.guestCheckInRequest?.guestCount || Math.max(1, table.guestCount || 2);
+        table.guestGroupLabel =
+          table.guestGroupLabel === 'Available' ? 'Walk-in Guests' : table.guestGroupLabel;
+      }
+      table.guestAccessLocked = false;
+      table.guestSessionNonce = table.guestSessionNonce || crypto.randomBytes(6).toString('hex');
+      if (table.guestCheckInRequest?.requestId) {
+        table.approvedCheckInRequestId = table.guestCheckInRequest.requestId;
+        table.guestCheckInRequest = {
+          ...table.guestCheckInRequest,
+          status: 'approved',
+        };
+      } else {
+        table.guestCheckInRequest = null;
+        table.approvedCheckInRequestId = null;
+      }
+    } else {
+      table.approvedCheckInRequestId = null;
+      table.guestCheckInRequest = {
+        requestedAt: table.guestCheckInRequest?.requestedAt || Date.now(),
+        guestCount: table.guestCheckInRequest?.guestCount,
+        status: 'declined',
+      };
+    }
+    ctx.schedulePersist();
+    return { ok: true, approved: approve };
+  };
+
+  const claimApprovedGuestCheckIn = (
+    tableId: string,
+    requestId: string
+  ):
+    | { ok: true; table: TableState; sessionId: string; accessNonce: string }
+    | { ok: false; error: string } => {
+    const table = ctx.state.tables.find((t) => t.id === tableId);
+    if (!table) return { ok: false, error: 'Table not found.' };
+    if (table.status === 'free' || table.guestAccessLocked) {
+      return { ok: false, error: 'Table session is not active.' };
+    }
+    if (!requestId || !table.approvedCheckInRequestId || table.approvedCheckInRequestId !== requestId) {
+      return { ok: false, error: 'Activation request was not approved or was already claimed.' };
+    }
+    table.guestSessionNonce = table.guestSessionNonce || crypto.randomBytes(6).toString('hex');
+    table.approvedCheckInRequestId = null;
+    table.guestCheckInRequest = null;
+    ctx.schedulePersist();
+    return {
+      ok: true,
+      table,
+      sessionId: table.currentSessionId,
+      accessNonce: table.guestSessionNonce,
+    };
+  };
+
+  const rotateTableAccess = (
+    tableId: string,
+    options?: { lockOnly?: boolean; unlock?: boolean }
+  ): { ok: true; tablePin: string; locked: boolean } | { ok: false; error: string } => {
+    const table = ctx.state.tables.find((t) => t.id === tableId);
+    if (!table) return { ok: false, error: 'Table not found.' };
+    if (options?.unlock) {
+      table.guestAccessLocked = false;
+      if (table.status === 'free') {
+        table.status = 'occupied';
+        table.seatedAt = Date.now();
+        table.guestCount = Math.max(1, table.guestCount || 2);
+        table.guestGroupLabel = 'Walk-in Guests';
+      }
+    } else {
+      table.tablePin = generateTablePin();
+      table.guestSessionNonce = crypto.randomBytes(6).toString('hex');
+      table.guestAccessEpoch = (table.guestAccessEpoch || 1) + 1;
+      table.guestAccessLocked = Boolean(options?.lockOnly);
+      table.guestCheckInRequest = null;
+      table.approvedCheckInRequestId = null;
+    }
+    ctx.schedulePersist();
+    return {
+      ok: true,
+      tablePin: table.tablePin || '0000',
+      locked: Boolean(table.guestAccessLocked),
+    };
+  };
+
+  const setRequireTableSessionLock = (enabled: boolean): boolean => {
+    ctx.state.settings.requireTableSessionLock = Boolean(enabled);
+    ctx.schedulePersist();
+    return Boolean(ctx.state.settings.requireTableSessionLock);
+  };
+
+  const verifyGuestTableSession = (
+    tableId: string,
+    sessionId: string,
+    accessNonce: string
+  ): boolean => {
+    const table = ctx.state.tables.find((t) => t.id === tableId);
+    if (!table) return false;
+    if (table.status === 'free' || table.guestAccessLocked) return false;
+    return (
+      table.currentSessionId === sessionId &&
+      Boolean(table.guestSessionNonce) &&
+      table.guestSessionNonce === accessNonce
+    );
+  };
+
   return {
     setKdsTargetMinutes,
     placeGuestOrder,
@@ -1133,5 +1370,12 @@ export function createFloorOrderService(ctx: StoreContext) {
     upsertRider,
     sendGuestMessage,
     markGuestMessagesRead,
+    unlockGuestWithPin,
+    requestGuestCheckIn,
+    decideGuestCheckIn,
+    claimApprovedGuestCheckIn,
+    rotateTableAccess,
+    setRequireTableSessionLock,
+    verifyGuestTableSession,
   };
 }

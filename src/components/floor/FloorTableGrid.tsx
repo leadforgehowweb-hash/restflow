@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { MessageSquare, Search, Smartphone } from 'lucide-react';
+import { KeyRound, Lock, MessageSquare, Search, ShieldCheck, Smartphone } from 'lucide-react';
 import { GuestMessage, Order, Permission, StaffMember, TableState } from '../../types/restaurant';
 import { ApiCallFn } from '../../types/api';
 
@@ -11,6 +11,7 @@ interface FloorTableGridProps {
   availableZones: string[];
   occupiedCount: number;
   currency: string;
+  requireTableSessionLock?: boolean;
   hasPermission: (p: Permission) => boolean;
   apiCall: ApiCallFn;
   formatTimer: (ms: number | null) => string;
@@ -28,6 +29,7 @@ export const FloorTableGrid: React.FC<FloorTableGridProps> = ({
   availableZones,
   occupiedCount,
   currency,
+  requireTableSessionLock = true,
   hasPermission,
   apiCall,
   formatTimer,
@@ -103,6 +105,30 @@ export const FloorTableGrid: React.FC<FloorTableGridProps> = ({
             >
               Active Only ({occupiedCount})
             </button>
+            {hasPermission('menu:edit') && (
+              <button
+                type="button"
+                onClick={() =>
+                  apiCall(
+                    '/api/settings/table-lock',
+                    'POST',
+                    { enabled: !requireTableSessionLock },
+                    !requireTableSessionLock
+                      ? 'Anti-Fake QR Table Lock enabled for all tables.'
+                      : 'QR Table Lock turned off (open QR ordering).'
+                  )
+                }
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border inline-flex items-center gap-1.5 transition-colors ${
+                  requireTableSessionLock
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                    : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                }`}
+                title="Require table seating approval or 4-digit table code for QR guests"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>QR Lock: {requireTableSessionLock ? 'ON' : 'OFF'}</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -194,8 +220,12 @@ export const FloorTableGrid: React.FC<FloorTableGridProps> = ({
             (m) => m.tableId === table.id && m.sessionId === table.currentSessionId
           ).length;
 
+          const hasPendingUnlock = table.guestCheckInRequest?.status === 'pending';
+
           const statusText = table.waiterCall.active
             ? 'Needs help'
+            : hasPendingUnlock
+            ? 'Unlock Req'
             : table.status === 'waiting_order'
             ? 'Mobile Order'
             : table.status === 'occupied'
@@ -204,6 +234,8 @@ export const FloorTableGrid: React.FC<FloorTableGridProps> = ({
 
           const statusTextColor = table.waiterCall.active
             ? 'text-red-700'
+            : hasPendingUnlock
+            ? 'text-amber-700 font-bold'
             : table.status === 'waiting_order'
             ? 'text-blue-700 font-bold'
             : table.status === 'occupied'
@@ -212,6 +244,8 @@ export const FloorTableGrid: React.FC<FloorTableGridProps> = ({
 
           const cardSurface = table.waiterCall.active
             ? 'border-red-300 bg-red-50/40'
+            : hasPendingUnlock
+            ? 'border-2 border-amber-400 bg-amber-50/70 shadow-xs'
             : table.status === 'waiting_order'
             ? 'border-2 border-blue-500 bg-blue-50/80 shadow-xs'
             : table.status === 'occupied'
@@ -237,8 +271,20 @@ export const FloorTableGrid: React.FC<FloorTableGridProps> = ({
                       {table.status === 'waiting_order' && !table.waiterCall.active && (
                         <Smartphone className="w-3.5 h-3.5 text-blue-600 shrink-0" />
                       )}
+                      {hasPendingUnlock && !table.waiterCall.active && (
+                        <KeyRound className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                      )}
                       <span>{statusText}</span>
                     </span>
+                    {table.guestAccessLocked && (
+                      <span
+                        className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-red-600 text-white"
+                        title="Guest QR paused/locked by staff"
+                      >
+                        <Lock className="w-2.5 h-2.5" />
+                        <span>Paused</span>
+                      </span>
+                    )}
                     {sessionMsgCount > 0 && (
                       <span
                         className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-600 text-white"
@@ -284,13 +330,25 @@ export const FloorTableGrid: React.FC<FloorTableGridProps> = ({
                   <div className="text-gray-400">QR Live · Ready for guests</div>
                 )}
 
-                <div className="text-gray-500 flex items-center justify-between">
-                  <span>{waiter ? `Waiter: ${waiter.name.split(' ')[0]}` : 'Unassigned'}</span>
-                  {table.seatedAt && (
-                    <span className="font-mono tabular-nums text-[11px]">
-                      {formatTimer(table.seatedAt)}
-                    </span>
-                  )}
+                <div className="text-gray-500 flex items-center justify-between gap-2">
+                  <span className="truncate">
+                    {waiter ? `Waiter: ${waiter.name.split(' ')[0]}` : 'Unassigned'}
+                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {table.tablePin && (
+                      <span
+                        className="font-mono text-[11px] font-bold px-1.5 py-0.5 rounded bg-gray-100 text-gray-800 border border-gray-200"
+                        title="4-digit Table Code for seated guests"
+                      >
+                        PIN {table.tablePin}
+                      </span>
+                    )}
+                    {table.seatedAt && (
+                      <span className="font-mono tabular-nums text-[11px]">
+                        {formatTimer(table.seatedAt)}
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
 

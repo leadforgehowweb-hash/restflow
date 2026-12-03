@@ -91,7 +91,7 @@ export function createAuthStaffService(ctx: StoreContext) {
         ...ctx.state.settings,
         adminPasscodeConfigured: ctx.isAdminPasscodeConfigured(),
       },
-      tables: ctx.state.tables,
+      tables: ctx.state.tables.map(({ guestSessionNonce: _gsn, approvedCheckInRequestId: _acr, ...pubT }) => pubT),
       tableZones: ctx.state.tableZones || [],
       menu: ctx.state.menu,
       deals: ctx.state.deals || [],
@@ -133,6 +133,7 @@ export function createAuthStaffService(ctx: StoreContext) {
       currency: ctx.state.settings.currency,
       requirePinForSwitch: ctx.state.settings.requirePinForSwitch,
       strictDeviceLock: ctx.state.settings.strictDeviceLock ?? true,
+      requireTableSessionLock: ctx.state.settings.requireTableSessionLock ?? true,
       adminPasscodeConfigured: ctx.isAdminPasscodeConfigured(),
       kdsTargetMinutes: ctx.state.settings.kdsTargetMinutes,
       payrollRules: { ...DEFAULT_PAYROLL_RULES },
@@ -140,7 +141,24 @@ export function createAuthStaffService(ctx: StoreContext) {
       serviceChargePct: ctx.state.settings.serviceChargePct ?? 0,
       activeBranchId: ctx.state.settings.activeBranchId || 'br-main',
     },
-    tables: ctx.state.tables,
+    tables: ctx.state.tables.map(
+      ({
+        tablePin: _tp,
+        guestSessionNonce: _gsn,
+        approvedCheckInRequestId: _acr,
+        guestCheckInRequest,
+        ...pubT
+      }) => ({
+        ...pubT,
+        guestCheckInRequest: guestCheckInRequest
+          ? {
+              guestCount: guestCheckInRequest.guestCount,
+              requestedAt: guestCheckInRequest.requestedAt,
+              status: guestCheckInRequest.status,
+            }
+          : null,
+      })
+    ),
     tableZones: ctx.state.tableZones || [],
     menu: ctx.state.menu,
     deals: ctx.state.deals || [],

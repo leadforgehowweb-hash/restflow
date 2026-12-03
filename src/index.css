@@ -3,6 +3,7 @@
 @theme {
   --font-display: "Plus Jakarta Sans", "Noto Sans Arabic", ui-sans-serif, system-ui, sans-serif;
   --font-sans: "DM Sans", "Noto Sans Arabic", ui-sans-serif, system-ui, sans-serif;
+  --font-urdu: "Noto Nastaliq Urdu", "Noto Sans Arabic", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
@@ -19,6 +20,38 @@
   h4 {
     font-family: var(--font-display);
   }
+}
+
+.font-urdu {
+  font-family: var(--font-urdu);
+  line-height: 2;
+  letter-spacing: 0;
+  word-spacing: 0.06em;
+}
+
+.guest-ur-mode,
+.guest-ur-mode h1,
+.guest-ur-mode h2,
+.guest-ur-mode h3,
+.guest-ur-mode h4,
+.guest-ur-mode input,
+.guest-ur-mode select,
+.guest-ur-mode button {
+  font-family: var(--font-urdu);
+  letter-spacing: 0;
+}
+
+.guest-ur-mode .font-mono {
+  font-family: var(--font-mono);
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 .tabular-nums {

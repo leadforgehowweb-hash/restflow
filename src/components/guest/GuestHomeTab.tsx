@@ -1,8 +1,9 @@
 import React from 'react';
 import {
+  ArrowRight,
   BellRing,
-  CreditCard,
-  Gift,
+  Plus,
+  Sparkles,
   Tag,
   UtensilsCrossed,
   Wifi,
@@ -19,6 +20,7 @@ import {
   URDU_CATEGORIES,
   URDU_DISHES,
   bi,
+  showUrduSub,
 } from '../../utils/urduGuestCopy';
 import { DishPhoto } from './DishPhoto';
 import { GuestTab, MainCategoryDef } from './types';
@@ -52,139 +54,143 @@ export const GuestHomeTab: React.FC<GuestHomeTabProps> = ({
   addDealToCart,
   addToCart,
 }) => {
+  const isUr = lang === 'ur';
+  const showUr = showUrduSub(lang);
+
   return (
-    <div className="space-y-4">
-      {/* Welcome Card */}
-      <div className="rounded-2xl bg-[#8B1E3F] text-white p-4 space-y-1.5">
-        <div className="flex items-center justify-between text-[11px] text-white/80">
-          <span>{bi(lang, table.label, `ٹیبل ${table.number}`)}</span>
-          <span className="font-mono">{table.rewards.points} pts</span>
-        </div>
-        <h3 className="text-sm font-extrabold leading-snug">
-          {lang === 'ur'
-            ? 'اسپائس گارڈن میں خوش آمدید'
-            : lang === 'en'
-            ? `Welcome to ${state.settings.restaurantName}`
-            : `Welcome to ${state.settings.restaurantName} · خوش آمدید`}
-        </h3>
-        <p className="text-[11px] text-white/85 leading-relaxed">
-          {lang === 'ur'
-            ? 'کھانے کی تصاویر دیکھنے، آرڈر دینے، ویٹر بلانے یا وائی فائی کا پاسورڈ لینے کے لیے نیچے آئیکن دبائیں۔'
-            : lang === 'en'
-            ? 'Tap an icon below to browse food photos, call your waiter, get WiFi password, or split the bill.'
-            : 'Tap an icon below · آرڈر، ویٹر، وائی فائی پاسورڈ یا بل کے لیے آئیکن دبائیں'}
-        </p>
-      </div>
-
-      {/* Smartphone App Icons Grid */}
-      <div>
-        <div className="text-xs font-bold text-gray-700 mb-2.5 px-0.5">
-          {bi(lang, 'Table Services', 'ٹیبل سروسز')}
-        </div>
-        <div className="grid grid-cols-3 gap-3">
-          {[
-            {
-              en: 'QR Menu',
-              ur: 'مینو',
-              sub: `${state.menu.length} dishes`,
-              icon: UtensilsCrossed,
-              bg: 'bg-[#8B1E3F] text-white',
-              onClick: () => selectMainCategory('All'),
-            },
-            {
-              en: 'Combo Deals',
-              ur: 'اسپیشل ڈیلز',
-              sub: `${activeDeals.length} offers`,
-              icon: Tag,
-              bg: 'bg-rose-600 text-white',
-              onClick: () => selectMainCategory('Deals'),
-            },
-            {
-              en: 'Call Waiter',
-              ur: 'ویٹر بلائیں',
-              sub: table.waiterCall.active ? 'Pinged' : '1-tap',
-              icon: BellRing,
-              bg: 'bg-amber-500 text-white',
-              onClick: () => setActiveTab('waiter'),
-            },
-            {
-              en: 'WiFi Password Lain',
-              ur: 'وائی فائی کا پاسورڈ لیں',
-              sub: state.settings.wifiPassword,
-              icon: Wifi,
-              bg: 'bg-sky-600 text-white',
-              onClick: () => setConnectPromptOpen(true),
-            },
-            {
-              en: 'Rewards',
-              ur: 'انعامات',
-              sub: `${table.rewards.points} pts`,
-              icon: Gift,
-              bg: 'bg-emerald-600 text-white',
-              onClick: () => setActiveTab('zone'),
-            },
-            {
-              en: 'Split & Pay',
-              ur: 'بل ادا کریں',
-              sub: billSubtotal > 0 ? `${currency}${billSubtotal}` : 'Bill',
-              icon: CreditCard,
-              bg: 'bg-gray-900 text-white',
-              onClick: () => setActiveTab('pay'),
-            },
-          ].map((app) => {
-            const Icon = app.icon;
-            return (
-              <button
-                key={app.en}
-                onClick={app.onClick}
-                className="flex flex-col items-center text-center group"
-              >
-                <div
-                  className={`w-14 h-14 rounded-2xl ${app.bg} flex items-center justify-center shadow-sm group-active:scale-95 transition-transform`}
-                >
-                  <Icon className="w-6 h-6" />
-                </div>
-                <span className="text-[11px] font-bold text-gray-900 mt-1.5 leading-tight">
-                  {lang === 'ur' ? app.ur : app.en}
-                </span>
-                {lang === 'bilingual' && (
-                  <span className="text-[10px] font-semibold text-[#8B1E3F] leading-tight">
-                    {app.ur}
-                  </span>
-                )}
-                {lang !== 'bilingual' && (
-                  <span className="text-[10px] text-gray-500 truncate max-w-full">
-                    {app.sub}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Hot Combo Deals Strip on Home */}
-      {activeDeals.length > 0 && (
-        <div>
-          <div className="flex items-center justify-between mb-2 px-0.5">
-            <span className="text-xs font-bold text-[#8B1E3F] inline-flex items-center gap-1">
-              <Tag className="w-3.5 h-3.5" />
-              <span>{bi(lang, 'Hot Deals & Combos', 'اسپیشل ڈیلز اور آفرز')}</span>
+    <div className="space-y-5 pb-2">
+      {/* Hero Banner */}
+      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#8B1E3F] via-[#7A1836] to-[#510E22] text-white p-5 shadow-md">
+        <div className="absolute -right-8 -top-8 w-36 h-36 rounded-full bg-white/10 blur-2xl pointer-events-none" />
+        <div className="relative space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/15 text-[11px] font-bold">
+              <Sparkles className="w-3 h-3 text-amber-300" />
+              <span className="font-mono">{table.rewards.points} pts</span>
             </span>
-            <button
-              onClick={() => selectMainCategory('Deals')}
-              className="text-[11px] font-semibold text-[#8B1E3F]"
+            {billSubtotal > 0 && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('pay')}
+                className="px-2.5 py-1 rounded-full bg-white/15 hover:bg-white/25 text-[11px] font-mono font-bold transition-colors"
+              >
+                {bi(lang, 'Bill:', 'بل:')} {currency}
+                {billSubtotal}
+              </button>
+            )}
+          </div>
+
+          <div>
+            <h2
+              className={`text-lg font-extrabold tracking-tight ${
+                isUr ? 'font-urdu text-xl leading-[1.9]' : 'leading-snug'
+              }`}
             >
-              {bi(lang, `All (${activeDeals.length})`, 'سب ڈیلز')}
+              {isUr
+                ? 'اسپائس گارڈن میں خوش آمدید'
+                : `Welcome to ${state.settings.restaurantName}`}
+            </h2>
+            {showUr && (
+              <p className="font-urdu text-sm text-rose-100/95 mt-0.5">
+                اسپائس گارڈن میں خوش آمدید
+              </p>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => selectMainCategory('All')}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white text-[#8B1E3F] text-xs font-extrabold shadow-sm active:scale-95 transition-transform"
+          >
+            <span>{bi(lang, 'Browse Menu', 'مینو دیکھیں')}</span>
+            <ArrowRight className={`w-3.5 h-3.5 ${isUr ? 'rotate-180' : ''}`} />
+          </button>
+        </div>
+      </div>
+
+      {/* 4 Clean Quick Action Tiles */}
+      <div className="grid grid-cols-4 gap-2.5">
+        {[
+          {
+            en: 'Menu',
+            ur: 'مینو',
+            icon: UtensilsCrossed,
+            tone: 'bg-rose-50 text-[#8B1E3F] border-rose-100',
+            onClick: () => selectMainCategory('All'),
+          },
+          {
+            en: 'Deals',
+            ur: 'ڈیلز',
+            icon: Tag,
+            tone: 'bg-amber-50 text-amber-700 border-amber-100',
+            onClick: () => selectMainCategory('Deals'),
+          },
+          {
+            en: 'Waiter',
+            ur: 'ویٹر',
+            icon: BellRing,
+            tone: 'bg-emerald-50 text-emerald-700 border-emerald-100',
+            onClick: () => setActiveTab('waiter'),
+          },
+          {
+            en: 'WiFi',
+            ur: 'وائی فائی',
+            icon: Wifi,
+            tone: 'bg-sky-50 text-sky-700 border-sky-100',
+            onClick: () => setConnectPromptOpen(true),
+          },
+        ].map((item) => {
+          const Icon = item.icon;
+          return (
+            <button
+              key={item.en}
+              type="button"
+              onClick={item.onClick}
+              className="flex flex-col items-center gap-1.5 group"
+            >
+              <div
+                className={`w-14 h-14 rounded-2xl border flex items-center justify-center shadow-[0_1px_2px_rgba(0,0,0,0.03)] group-active:scale-95 transition-transform ${item.tone}`}
+              >
+                <Icon className="w-5 h-5" />
+              </div>
+              <span
+                className={`text-[11px] font-bold text-stone-800 ${
+                  isUr ? 'font-urdu text-xs leading-[1.7]' : ''
+                }`}
+              >
+                {isUr ? item.ur : item.en}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Special Combo Deals Carousel */}
+      {activeDeals.length > 0 && (
+        <section className="space-y-2.5">
+          <div className="flex items-center justify-between px-0.5">
+            <h3
+              className={`text-sm font-extrabold text-stone-900 ${
+                isUr ? 'font-urdu leading-[1.9]' : ''
+              }`}
+            >
+              {bi(lang, 'Hot Combos', 'اسپیشل ڈیلز')}
+            </h3>
+            <button
+              type="button"
+              onClick={() => selectMainCategory('Deals')}
+              className="text-xs font-bold text-[#8B1E3F]"
+            >
+              {bi(lang, 'See all', 'سب دیکھیں')}
             </button>
           </div>
-          <div className="flex gap-3 overflow-x-auto pb-1">
+          <div className="flex gap-3 overflow-x-auto pb-1 snap-x snap-mandatory no-scrollbar">
             {activeDeals.map((deal) => (
               <div
                 key={deal.id}
-                className="w-52 shrink-0 bg-white border border-rose-200 rounded-xl overflow-hidden flex flex-col justify-between"
+                className="w-60 snap-start shrink-0 bg-white border border-stone-200/80 rounded-2xl overflow-hidden shadow-[0_1px_3px_rgba(0,0,0,0.04)] flex flex-col justify-between"
               >
-                <div className="relative h-24 bg-rose-50">
+                <div className="relative h-28 bg-stone-100">
                   {deal.imageUrl && (
                     <img
                       src={deal.imageUrl}
@@ -193,63 +199,66 @@ export const GuestHomeTab: React.FC<GuestHomeTabProps> = ({
                       className="w-full h-full object-cover"
                     />
                   )}
-                  <span className="absolute top-2 left-2 bg-[#8B1E3F] text-white text-[10px] font-bold px-2 py-0.5 rounded">
+                  <span className="absolute top-2.5 left-2.5 bg-[#8B1E3F] text-white text-[10px] font-bold px-2.5 py-0.5 rounded-full shadow-xs">
                     {deal.badge}
                   </span>
                 </div>
-                <div className="p-2.5 space-y-1.5">
-                  <div className="text-xs font-bold text-gray-900 truncate">
-                    {lang === 'ur' && deal.urduTitle ? deal.urduTitle : deal.title}
-                  </div>
-                  {lang === 'bilingual' && deal.urduTitle && (
-                    <div className="text-[10px] font-semibold text-[#8B1E3F] truncate">
-                      {deal.urduTitle}
+                <div className="p-3 space-y-2">
+                  <div>
+                    <div
+                      className={`text-xs font-bold text-stone-900 truncate ${
+                        isUr ? 'font-urdu text-sm leading-[1.9]' : ''
+                      }`}
+                    >
+                      {isUr && deal.urduTitle ? deal.urduTitle : deal.title}
                     </div>
-                  )}
-                  <div className="text-[10px] text-gray-500 line-clamp-1">
-                    {lang === 'ur' && deal.urduDescription
-                      ? deal.urduDescription
-                      : deal.description}
+                    {showUr && deal.urduTitle && (
+                      <div className="font-urdu text-xs text-[#8B1E3F] truncate leading-[1.8]">
+                        {deal.urduTitle}
+                      </div>
+                    )}
                   </div>
-                  <div className="flex items-center justify-between pt-1">
+                  <div className="flex items-center justify-between pt-0.5">
                     <div className="flex items-baseline gap-1.5">
-                      <span className="text-xs font-mono font-extrabold text-gray-900">
+                      <span className="text-sm font-mono font-extrabold text-stone-900 tabular-nums">
                         {currency}
                         {deal.dealPrice}
                       </span>
-                      <span className="text-[10px] font-mono text-gray-400 line-through">
-                        {currency}
-                        {deal.originalPrice}
-                      </span>
+                      {deal.originalPrice > deal.dealPrice && (
+                        <span className="text-[10px] font-mono text-stone-400 line-through tabular-nums">
+                          {currency}
+                          {deal.originalPrice}
+                        </span>
+                      )}
                     </div>
                     <button
+                      type="button"
                       onClick={() => addDealToCart(deal)}
-                      className="px-2.5 py-1 rounded-md bg-[#8B1E3F] text-white text-[10px] font-bold"
+                      className="h-8 px-3 rounded-xl bg-[#8B1E3F] hover:bg-[#731834] text-white text-xs font-bold inline-flex items-center gap-1 active:scale-95 transition-transform"
                     >
-                      {lang === 'ur' ? '+ ڈیل لیں' : '+ Add Deal'}
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>{bi(lang, 'Add', 'شامل')}</span>
                     </button>
                   </div>
                 </div>
               </div>
             ))}
           </div>
-        </div>
+        </section>
       )}
 
-      {/* Quick Main Category Shortcuts */}
-      <div>
-        <div className="flex items-center justify-between mb-2 px-0.5">
-          <span className="text-xs font-bold text-gray-700">
-            {bi(lang, 'Menu Categories', 'مینو کیٹیگریز')}
-          </span>
-          <button
-            onClick={() => selectMainCategory('All')}
-            className="text-[11px] font-semibold text-[#8B1E3F]"
+      {/* Category Pills */}
+      <section className="space-y-2.5">
+        <div className="flex items-center justify-between px-0.5">
+          <h3
+            className={`text-sm font-extrabold text-stone-900 ${
+              isUr ? 'font-urdu leading-[1.9]' : ''
+            }`}
           >
-            {bi(lang, 'See all', 'سب دیکھیں')}
-          </button>
+            {bi(lang, 'Categories', 'کیٹیگریز')}
+          </h3>
         </div>
-        <div className="grid grid-cols-5 gap-1.5">
+        <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
           {mainCategories
             .filter((c) => c.id !== 'All')
             .map((cat) => {
@@ -258,61 +267,79 @@ export const GuestHomeTab: React.FC<GuestHomeTabProps> = ({
               return (
                 <button
                   key={cat.id}
+                  type="button"
                   onClick={() => selectMainCategory(cat.id)}
-                  className={`bg-white border rounded-xl py-2 px-1 flex flex-col items-center gap-1 hover:border-[#8B1E3F]/50 ${
-                    cat.id === 'Deals'
-                      ? 'border-rose-300 bg-rose-50/40'
-                      : 'border-gray-200'
-                  }`}
+                  className="px-3.5 py-2.5 rounded-2xl bg-white border border-stone-200/80 hover:border-[#8B1E3F]/40 flex items-center gap-2 shrink-0 shadow-[0_1px_2px_rgba(0,0,0,0.03)] active:scale-95 transition-transform"
                 >
                   <Icon className="w-4 h-4 text-[#8B1E3F]" />
-                  <span className="text-[10px] font-bold text-gray-800 leading-tight text-center">
-                    {lang === 'ur' ? urCat : cat.label}
+                  <span
+                    className={`text-xs font-bold text-stone-800 ${
+                      isUr ? 'font-urdu text-sm leading-[1.7]' : ''
+                    }`}
+                  >
+                    {isUr ? urCat : cat.label}
                   </span>
-                  {lang === 'bilingual' && (
-                    <span className="text-[9px] text-gray-500 leading-tight text-center">
-                      {urCat}
-                    </span>
-                  )}
                 </button>
               );
             })}
         </div>
-      </div>
+      </section>
 
-      {/* Popular Dishes Photo Strip */}
-      <div>
-        <div className="text-xs font-bold text-gray-700 mb-2 px-0.5">
-          {bi(lang, 'Popular Dishes', 'مشہور ڈشز')}
+      {/* Popular Dishes Horizontal Strip */}
+      <section className="space-y-2.5">
+        <div className="flex items-center justify-between px-0.5">
+          <h3
+            className={`text-sm font-extrabold text-stone-900 ${
+              isUr ? 'font-urdu leading-[1.9]' : ''
+            }`}
+          >
+            {bi(lang, 'Popular Now', 'مشہور ڈشز')}
+          </h3>
+          <button
+            type="button"
+            onClick={() => selectMainCategory('All')}
+            className="text-xs font-bold text-[#8B1E3F]"
+          >
+            {bi(lang, 'Full Menu', 'مکمل مینو')}
+          </button>
         </div>
-        <div className="flex gap-3 overflow-x-auto pb-1">
-          {state.menu.slice(0, 5).map((dish) => {
+        <div className="flex gap-3 overflow-x-auto pb-1 snap-x snap-mandatory no-scrollbar">
+          {state.menu.slice(0, 6).map((dish) => {
             const urDish = URDU_DISHES[dish.id];
             return (
               <div
                 key={dish.id}
-                className="w-40 shrink-0 bg-white border border-gray-200 rounded-xl overflow-hidden flex flex-col justify-between"
+                className="w-44 snap-start shrink-0 bg-white border border-stone-200/80 rounded-2xl overflow-hidden shadow-[0_1px_3px_rgba(0,0,0,0.04)] flex flex-col justify-between"
               >
-                <DishPhoto dish={dish} className="w-full h-24" />
-                <div className="p-2.5 space-y-1.5">
-                  <div className="text-xs font-bold text-gray-900 truncate">
-                    {lang === 'ur' && urDish ? urDish.name : dish.name}
-                  </div>
-                  {lang === 'bilingual' && urDish && (
-                    <div className="text-[11px] font-semibold text-gray-500 truncate">
-                      {urDish.name}
+                <DishPhoto dish={dish} className="w-full h-26" />
+                <div className="p-3 space-y-2">
+                  <div>
+                    <div
+                      className={`text-xs font-bold text-stone-900 truncate ${
+                        isUr ? 'font-urdu text-sm leading-[1.9]' : ''
+                      }`}
+                    >
+                      {isUr && urDish ? urDish.name : dish.name}
                     </div>
-                  )}
-                  <div className="flex items-center justify-between pt-0.5">
-                    <span className="text-xs font-mono font-bold text-gray-900">
+                    {showUr && urDish && (
+                      <div className="font-urdu text-xs text-stone-500 truncate leading-[1.8]">
+                        {urDish.name}
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-mono font-extrabold text-stone-900 tabular-nums">
                       {currency}
                       {dish.price}
                     </span>
                     <button
+                      type="button"
                       onClick={() => addToCart(dish)}
-                      className="px-2.5 py-1 rounded-md bg-[#8B1E3F] text-white text-[11px] font-bold"
+                      disabled={!dish.available}
+                      className="w-8 h-8 rounded-xl bg-[#8B1E3F] hover:bg-[#731834] text-white flex items-center justify-center disabled:opacity-40 active:scale-95 transition-transform"
+                      aria-label={`Add ${dish.name}`}
                     >
-                      {lang === 'ur' ? '+ شامل' : '+ Add'}
+                      <Plus className="w-4 h-4" />
                     </button>
                   </div>
                 </div>
@@ -320,7 +347,7 @@ export const GuestHomeTab: React.FC<GuestHomeTabProps> = ({
             );
           })}
         </div>
-      </div>
+      </section>
     </div>
   );
 };

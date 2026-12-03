@@ -120,7 +120,11 @@ export const DISH_IMAGE_FALLBACKS: Record<string, string> = {
 };
 
 export function bi(mode: GuestLangMode, en: string, ur: string): string {
-  if (mode === 'en') return en;
   if (mode === 'ur') return ur;
-  return `${en} · ${ur}`;
+  return en;
 }
+
+export function showUrduSub(mode: GuestLangMode): boolean {
+  return mode === 'bilingual';
+}
+

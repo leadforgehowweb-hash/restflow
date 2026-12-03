@@ -73,6 +73,7 @@ export default function App() {
     markNotificationRead,
     markAllNotificationsRead,
     clearNotifications,
+    setGuestTokenForTable,
   } = useRestaurantSocket();
 
   const initialParams = useMemo(() => {
@@ -176,26 +177,7 @@ export default function App() {
   // Standalone Guest QR Mode (No Login / No Pairing Required)
   if (standaloneGuest) {
     return (
-      <div className="min-h-screen bg-[#F8F9FA] p-3 sm:p-6">
-        <div className="max-w-5xl mx-auto mb-3 flex items-center justify-between">
-          <div className="flex items-center gap-2 min-w-0">
-            <img
-              src="/logohowweb.webp"
-              alt={state.settings.brandName}
-              className="w-6 h-6 rounded-md object-cover border border-gray-200 bg-black shrink-0"
-            />
-            <span className="text-xs font-semibold text-gray-600 truncate">
-              {state.settings.brandName} · Guest Table Experience
-            </span>
-          </div>
-          <button
-            onClick={() => setStandaloneGuest(false)}
-            className="text-xs font-semibold text-gray-500 hover:text-[#8B1E3F] inline-flex items-center gap-1"
-          >
-            <Lock className="w-3 h-3" />
-            <span>Staff Login Gate</span>
-          </button>
-        </div>
+      <div className="min-h-[100dvh] bg-[#F7F5F2] sm:py-5 sm:px-4">
         <GuestMobileView
           state={state}
           tableId={guestTableId}
@@ -207,6 +189,8 @@ export default function App() {
           onRetryConnection={retryConnection}
           pushToast={pushToast}
           soundEnabled={soundEnabled}
+          onOpenStaffLogin={() => setStandaloneGuest(false)}
+          setGuestTokenForTable={setGuestTokenForTable}
         />
         <ToastStack toasts={toasts} />
       </div>
@@ -646,6 +630,7 @@ export default function App() {
                     onRetryConnection={retryConnection}
                     pushToast={pushToast}
                     soundEnabled={soundEnabled}
+                    setGuestTokenForTable={setGuestTokenForTable}
                   />
                 )}
                 {activeNav === 'menu' && (
@@ -741,6 +726,7 @@ export default function App() {
                   onRetryConnection={retryConnection}
                   pushToast={pushToast}
                   soundEnabled={soundEnabled}
+                  setGuestTokenForTable={setGuestTokenForTable}
                 />
               </div>
             </aside>

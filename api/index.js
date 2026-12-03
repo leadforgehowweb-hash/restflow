@@ -96,6 +96,40 @@ function verifyDeviceCookieToken(token) {
     return null;
   }
 }
+function generateTablePin() {
+  return String(crypto.randomInt(1e3, 1e4));
+}
+function signGuestToken(tableId, sessionId, accessNonce) {
+  const issuedAt = Date.now();
+  const payload = Buffer.from(
+    JSON.stringify({ tableId, sessionId, accessNonce, issuedAt })
+  ).toString("base64url");
+  const sig = crypto.createHmac("sha256", SESSION_SECRET).update(payload).digest("base64url");
+  return `${payload}.${sig}`;
+}
+function verifyGuestToken(token) {
+  if (!token || !token.includes(".")) return null;
+  const [payload, sig] = token.split(".");
+  if (!payload || !sig) return null;
+  const expectedSig = crypto.createHmac("sha256", SESSION_SECRET).update(payload).digest("base64url");
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expectedSig);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    if (typeof parsed.tableId === "string" && typeof parsed.sessionId === "string" && typeof parsed.accessNonce === "string") {
+      return {
+        tableId: parsed.tableId,
+        sessionId: parsed.sessionId,
+        accessNonce: parsed.accessNonce,
+        issuedAt: Number(parsed.issuedAt || 0)
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 function sanitizePhotoUrl(raw) {
   if (raw === void 0) return void 0;
   if (raw === null || raw === "") return null;
@@ -162,7 +196,7 @@ function createAuthStaffService(ctx) {
         ...ctx.state.settings,
         adminPasscodeConfigured: ctx.isAdminPasscodeConfigured()
       },
-      tables: ctx.state.tables,
+      tables: ctx.state.tables.map(({ guestSessionNonce: _gsn, approvedCheckInRequestId: _acr, ...pubT }) => pubT),
       tableZones: ctx.state.tableZones || [],
       menu: ctx.state.menu,
       deals: ctx.state.deals || [],
@@ -203,6 +237,7 @@ function createAuthStaffService(ctx) {
       currency: ctx.state.settings.currency,
       requirePinForSwitch: ctx.state.settings.requirePinForSwitch,
       strictDeviceLock: ctx.state.settings.strictDeviceLock ?? true,
+      requireTableSessionLock: ctx.state.settings.requireTableSessionLock ?? true,
       adminPasscodeConfigured: ctx.isAdminPasscodeConfigured(),
       kdsTargetMinutes: ctx.state.settings.kdsTargetMinutes,
       payrollRules: { ...DEFAULT_PAYROLL_RULES },
@@ -210,7 +245,22 @@ function createAuthStaffService(ctx) {
       serviceChargePct: ctx.state.settings.serviceChargePct ?? 0,
       activeBranchId: ctx.state.settings.activeBranchId || "br-main"
     },
-    tables: ctx.state.tables,
+    tables: ctx.state.tables.map(
+      ({
+        tablePin: _tp,
+        guestSessionNonce: _gsn,
+        approvedCheckInRequestId: _acr,
+        guestCheckInRequest,
+        ...pubT
+      }) => ({
+        ...pubT,
+        guestCheckInRequest: guestCheckInRequest ? {
+          guestCount: guestCheckInRequest.guestCount,
+          requestedAt: guestCheckInRequest.requestedAt,
+          status: guestCheckInRequest.status
+        } : null
+      })
+    ),
     tableZones: ctx.state.tableZones || [],
     menu: ctx.state.menu,
     deals: ctx.state.deals || [],
@@ -1026,6 +1076,12 @@ function createFinanceCrmService(ctx) {
     table.guestGroupLabel = "Available";
     table.waiterCall = { active: false, reason: "", requestedAt: null, arrived: false, arrivedAt: null };
     table.currentSessionId = `sess-${table.id.toLowerCase()}-${Date.now().toString(36)}`;
+    table.tablePin = generateTablePin();
+    table.guestSessionNonce = crypto3.randomBytes(6).toString("hex");
+    table.guestAccessEpoch = (table.guestAccessEpoch || 1) + 1;
+    table.guestAccessLocked = false;
+    table.guestCheckInRequest = null;
+    table.approvedCheckInRequestId = null;
     ctx.schedulePersist();
     return { ok: true, payment };
   };
@@ -1587,11 +1643,26 @@ function createFloorOrderService(ctx) {
     ctx.schedulePersist();
     return clamped;
   };
-  const placeGuestOrder = (tableId, cartItems) => {
+  const placeGuestOrder = (tableId, cartItems, options) => {
     const table = ctx.state.tables.find((t) => t.id === tableId);
     if (!table) return { ok: false, error: "Table not found." };
     if (!Array.isArray(cartItems) || cartItems.length === 0) {
       return { ok: false, error: "Order must contain at least one item." };
+    }
+    const lockEnabled = ctx.state.settings.requireTableSessionLock !== false;
+    if (!options?.isStaffPreview && lockEnabled) {
+      if (table.status === "free") {
+        return {
+          ok: false,
+          error: "Table session is closed. Ask your waiter to activate your table first."
+        };
+      }
+      if (table.guestAccessLocked) {
+        return {
+          ok: false,
+          error: "QR ordering is locked on this table by staff."
+        };
+      }
     }
     const built = buildOrderItemsFromCart(ctx, cartItems, 20);
     if (!built.ok) return built;
@@ -1909,6 +1980,9 @@ function createFloorOrderService(ctx) {
     if (patch.assignedWaiterId !== void 0) table.assignedWaiterId = patch.assignedWaiterId;
     if (patch.guestCount !== void 0) table.guestCount = Math.max(0, patch.guestCount);
     if (patch.guestGroupLabel !== void 0) table.guestGroupLabel = patch.guestGroupLabel;
+    if (typeof patch.guestAccessLocked === "boolean") {
+      table.guestAccessLocked = patch.guestAccessLocked;
+    }
     if (typeof patch.zone === "string" && patch.zone.trim()) {
       const cleanZone = patch.zone.trim();
       table.zone = cleanZone;
@@ -1925,11 +1999,26 @@ function createFloorOrderService(ctx) {
       table.guestGroupLabel = "Available";
       table.waiterCall = { active: false, reason: "", requestedAt: null, arrived: false, arrivedAt: null };
       table.currentSessionId = `sess-${table.id.toLowerCase()}-${Date.now().toString(36)}`;
+      table.tablePin = generateTablePin();
+      table.guestSessionNonce = crypto4.randomBytes(6).toString("hex");
+      table.guestAccessEpoch = (table.guestAccessEpoch || 1) + 1;
+      table.guestAccessLocked = false;
+      table.guestCheckInRequest = null;
+      table.approvedCheckInRequestId = null;
     } else if (patch.status === "occupied") {
+      const wasFree = table.status === "free";
       table.status = "occupied";
       table.seatedAt = table.seatedAt || Date.now();
       if (table.guestCount === 0) table.guestCount = 2;
       if (table.guestGroupLabel === "Available") table.guestGroupLabel = "Walk-in Guests";
+      if (wasFree) {
+        table.tablePin = generateTablePin();
+        table.guestSessionNonce = crypto4.randomBytes(6).toString("hex");
+        table.guestAccessEpoch = (table.guestAccessEpoch || 1) + 1;
+        table.guestAccessLocked = false;
+        table.guestCheckInRequest = null;
+        table.approvedCheckInRequestId = null;
+      }
     }
     ctx.schedulePersist();
     return true;
@@ -1952,6 +2041,12 @@ function createFloorOrderService(ctx) {
       seatedAt: null,
       qrActive: true,
       currentSessionId: `sess-${id.toLowerCase()}-${Date.now().toString(36)}`,
+      tablePin: generateTablePin(),
+      guestSessionNonce: crypto4.randomBytes(6).toString("hex"),
+      guestAccessEpoch: 1,
+      guestAccessLocked: false,
+      guestCheckInRequest: null,
+      approvedCheckInRequestId: null,
       waiterCall: { active: false, reason: "", requestedAt: null, arrived: false, arrivedAt: null },
       rewards: { points: 0, nextRewardAt: 500, rewardName: "Free Choco Lava Cake", redeemedCount: 0 }
     };
@@ -2061,6 +2156,12 @@ function createFloorOrderService(ctx) {
             seatedAt: null,
             qrActive: true,
             currentSessionId: `sess-t${num}-1`,
+            tablePin: generateTablePin(),
+            guestSessionNonce: crypto4.randomBytes(6).toString("hex"),
+            guestAccessEpoch: 1,
+            guestAccessLocked: false,
+            guestCheckInRequest: null,
+            approvedCheckInRequestId: null,
             waiterCall: { active: false, reason: "", requestedAt: null, arrived: false, arrivedAt: null },
             rewards: { points: 0, nextRewardAt: 500, rewardName: "Free Choco Lava Cake", redeemedCount: 0 }
           });
@@ -2127,6 +2228,12 @@ function createFloorOrderService(ctx) {
     fromTable.guestGroupLabel = "Available";
     fromTable.waiterCall = { active: false, reason: "", requestedAt: null, arrived: false, arrivedAt: null };
     fromTable.currentSessionId = `sess-${fromTable.id.toLowerCase()}-${Date.now().toString(36)}`;
+    fromTable.tablePin = generateTablePin();
+    fromTable.guestSessionNonce = crypto4.randomBytes(6).toString("hex");
+    fromTable.guestAccessEpoch = (fromTable.guestAccessEpoch || 1) + 1;
+    fromTable.guestAccessLocked = false;
+    fromTable.guestCheckInRequest = null;
+    fromTable.approvedCheckInRequestId = null;
     ctx.schedulePersist();
     return { ok: true, movedOrders: activeOrders.length };
   };
@@ -2329,6 +2436,150 @@ function createFloorOrderService(ctx) {
     if (changed) ctx.schedulePersist();
     return true;
   };
+  const unlockGuestWithPin = (tableId, pin) => {
+    const table = ctx.state.tables.find((t) => t.id === tableId);
+    if (!table) return { ok: false, error: "Table not found." };
+    if (table.guestAccessLocked) {
+      return {
+        ok: false,
+        error: "QR access on this table is locked by staff. Ask your waiter to unlock it."
+      };
+    }
+    const cleanPin = String(pin || "").trim();
+    if (!/^\d{4}$/.test(cleanPin)) {
+      return { ok: false, error: "Enter the 4-digit Table Code shown by your waiter." };
+    }
+    if (cleanPin !== String(table.tablePin || "")) {
+      return {
+        ok: false,
+        error: "Incorrect 4-digit Table Code. Check with your waiter at the restaurant."
+      };
+    }
+    if (table.status === "free") {
+      table.status = "occupied";
+      table.seatedAt = Date.now();
+      table.guestCount = Math.max(1, table.guestCount || 2);
+      table.guestGroupLabel = table.guestGroupLabel === "Available" ? "Walk-in Guests" : table.guestGroupLabel;
+    }
+    table.guestSessionNonce = table.guestSessionNonce || crypto4.randomBytes(6).toString("hex");
+    table.guestCheckInRequest = null;
+    table.approvedCheckInRequestId = null;
+    ctx.schedulePersist();
+    return {
+      ok: true,
+      table,
+      sessionId: table.currentSessionId,
+      accessNonce: table.guestSessionNonce
+    };
+  };
+  const requestGuestCheckIn = (tableId, guestCount) => {
+    const table = ctx.state.tables.find((t) => t.id === tableId);
+    if (!table) return { ok: false, error: "Table not found." };
+    if (table.guestAccessLocked) {
+      return { ok: false, error: "QR ordering on this table is currently locked by staff." };
+    }
+    const requestId = crypto4.randomBytes(12).toString("hex");
+    const cleanGuests = typeof guestCount === "number" && Number.isFinite(guestCount) && guestCount > 0 ? Math.min(20, Math.round(guestCount)) : void 0;
+    table.guestCheckInRequest = {
+      requestId,
+      guestCount: cleanGuests,
+      requestedAt: Date.now(),
+      status: "pending"
+    };
+    table.approvedCheckInRequestId = null;
+    ctx.schedulePersist();
+    return { ok: true, requestId };
+  };
+  const decideGuestCheckIn = (tableId, approve) => {
+    const table = ctx.state.tables.find((t) => t.id === tableId);
+    if (!table) return { ok: false, error: "Table not found." };
+    if (approve) {
+      if (table.status === "free") {
+        table.status = "occupied";
+        table.seatedAt = Date.now();
+        table.guestCount = table.guestCheckInRequest?.guestCount || Math.max(1, table.guestCount || 2);
+        table.guestGroupLabel = table.guestGroupLabel === "Available" ? "Walk-in Guests" : table.guestGroupLabel;
+      }
+      table.guestAccessLocked = false;
+      table.guestSessionNonce = table.guestSessionNonce || crypto4.randomBytes(6).toString("hex");
+      if (table.guestCheckInRequest?.requestId) {
+        table.approvedCheckInRequestId = table.guestCheckInRequest.requestId;
+        table.guestCheckInRequest = {
+          ...table.guestCheckInRequest,
+          status: "approved"
+        };
+      } else {
+        table.guestCheckInRequest = null;
+        table.approvedCheckInRequestId = null;
+      }
+    } else {
+      table.approvedCheckInRequestId = null;
+      table.guestCheckInRequest = {
+        requestedAt: table.guestCheckInRequest?.requestedAt || Date.now(),
+        guestCount: table.guestCheckInRequest?.guestCount,
+        status: "declined"
+      };
+    }
+    ctx.schedulePersist();
+    return { ok: true, approved: approve };
+  };
+  const claimApprovedGuestCheckIn = (tableId, requestId) => {
+    const table = ctx.state.tables.find((t) => t.id === tableId);
+    if (!table) return { ok: false, error: "Table not found." };
+    if (table.status === "free" || table.guestAccessLocked) {
+      return { ok: false, error: "Table session is not active." };
+    }
+    if (!requestId || !table.approvedCheckInRequestId || table.approvedCheckInRequestId !== requestId) {
+      return { ok: false, error: "Activation request was not approved or was already claimed." };
+    }
+    table.guestSessionNonce = table.guestSessionNonce || crypto4.randomBytes(6).toString("hex");
+    table.approvedCheckInRequestId = null;
+    table.guestCheckInRequest = null;
+    ctx.schedulePersist();
+    return {
+      ok: true,
+      table,
+      sessionId: table.currentSessionId,
+      accessNonce: table.guestSessionNonce
+    };
+  };
+  const rotateTableAccess = (tableId, options) => {
+    const table = ctx.state.tables.find((t) => t.id === tableId);
+    if (!table) return { ok: false, error: "Table not found." };
+    if (options?.unlock) {
+      table.guestAccessLocked = false;
+      if (table.status === "free") {
+        table.status = "occupied";
+        table.seatedAt = Date.now();
+        table.guestCount = Math.max(1, table.guestCount || 2);
+        table.guestGroupLabel = "Walk-in Guests";
+      }
+    } else {
+      table.tablePin = generateTablePin();
+      table.guestSessionNonce = crypto4.randomBytes(6).toString("hex");
+      table.guestAccessEpoch = (table.guestAccessEpoch || 1) + 1;
+      table.guestAccessLocked = Boolean(options?.lockOnly);
+      table.guestCheckInRequest = null;
+      table.approvedCheckInRequestId = null;
+    }
+    ctx.schedulePersist();
+    return {
+      ok: true,
+      tablePin: table.tablePin || "0000",
+      locked: Boolean(table.guestAccessLocked)
+    };
+  };
+  const setRequireTableSessionLock = (enabled) => {
+    ctx.state.settings.requireTableSessionLock = Boolean(enabled);
+    ctx.schedulePersist();
+    return Boolean(ctx.state.settings.requireTableSessionLock);
+  };
+  const verifyGuestTableSession = (tableId, sessionId, accessNonce) => {
+    const table = ctx.state.tables.find((t) => t.id === tableId);
+    if (!table) return false;
+    if (table.status === "free" || table.guestAccessLocked) return false;
+    return table.currentSessionId === sessionId && Boolean(table.guestSessionNonce) && table.guestSessionNonce === accessNonce;
+  };
   return {
     setKdsTargetMinutes,
     placeGuestOrder,
@@ -2353,7 +2604,14 @@ function createFloorOrderService(ctx) {
     updateOrderDelivery,
     upsertRider,
     sendGuestMessage,
-    markGuestMessagesRead
+    markGuestMessagesRead,
+    unlockGuestWithPin,
+    requestGuestCheckIn,
+    decideGuestCheckIn,
+    claimApprovedGuestCheckIn,
+    rotateTableAccess,
+    setRequireTableSessionLock,
+    verifyGuestTableSession
   };
 }
 
@@ -2818,6 +3076,7 @@ function createMenuAndReviewsService(ctx) {
 }
 
 // server/store/persistence.ts
+import crypto8 from "crypto";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -4012,6 +4271,7 @@ function createInitialDeals() {
 }
 
 // server/store/seed/floorSeed.ts
+import crypto7 from "crypto";
 function createInitialTableZones() {
   return [
     "Main Hall",
@@ -4181,7 +4441,15 @@ function createInitialTables(now, min) {
       rewards: { points: 0, nextRewardAt: 500, rewardName: "Free Choco Lava Cake", redeemedCount: 0 }
     });
   }
-  return tables;
+  return tables.map((t) => ({
+    ...t,
+    tablePin: t.tablePin || generateTablePin(),
+    guestSessionNonce: t.guestSessionNonce || crypto7.randomBytes(6).toString("hex"),
+    guestAccessEpoch: t.guestAccessEpoch ?? 1,
+    guestAccessLocked: false,
+    guestCheckInRequest: null,
+    approvedCheckInRequestId: null
+  }));
 }
 function createInitialOrders(now, min, hr) {
   return [
@@ -5888,6 +6156,25 @@ function migrateParsedState(parsed, persistLocal = true) {
       zoneSet.add(t.zone);
       migrated = true;
     }
+    if (!t.tablePin || !/^\d{4}$/.test(t.tablePin)) {
+      t.tablePin = generateTablePin();
+      migrated = true;
+    }
+    if (!t.guestSessionNonce) {
+      t.guestSessionNonce = crypto8.randomBytes(6).toString("hex");
+      migrated = true;
+    }
+    if (typeof t.guestAccessEpoch !== "number") {
+      t.guestAccessEpoch = 1;
+      migrated = true;
+    }
+    if (typeof t.guestAccessLocked !== "boolean") {
+      t.guestAccessLocked = false;
+      migrated = true;
+    }
+    if (t.guestCheckInRequest === void 0) {
+      t.guestCheckInRequest = null;
+    }
   }
   if (parsed.settings && (!parsed.settings.brandName || parsed.settings.brandName === "WebSoln Labs")) {
     parsed.settings.brandName = "Howweb Labs";
@@ -6296,6 +6583,10 @@ function migrateParsedState(parsed, persistLocal = true) {
     parsed.settings.strictDeviceLock = true;
     migrated = true;
   }
+  if (parsed.settings && typeof parsed.settings.requireTableSessionLock !== "boolean") {
+    parsed.settings.requireTableSessionLock = true;
+    migrated = true;
+  }
   if (parsed.rolePermissions) {
     for (const rKey of ["manager", "waiter", "chef", "cashier"]) {
       if (Array.isArray(parsed.rolePermissions[rKey]) && parsed.rolePermissions[rKey].includes("rbac:manage")) {
@@ -6461,6 +6752,13 @@ var RestaurantStore = class {
     this.upsertRider = (...a) => this.floorOrder.upsertRider(...a);
     this.sendGuestMessage = (...a) => this.floorOrder.sendGuestMessage(...a);
     this.markGuestMessagesRead = (tableId) => this.floorOrder.markGuestMessagesRead(tableId);
+    this.unlockGuestWithPin = (tableId, pin) => this.floorOrder.unlockGuestWithPin(tableId, pin);
+    this.requestGuestCheckIn = (tableId, guestCount) => this.floorOrder.requestGuestCheckIn(tableId, guestCount);
+    this.decideGuestCheckIn = (tableId, approve) => this.floorOrder.decideGuestCheckIn(tableId, approve);
+    this.claimApprovedGuestCheckIn = (tableId, requestId) => this.floorOrder.claimApprovedGuestCheckIn(tableId, requestId);
+    this.rotateTableAccess = (...a) => this.floorOrder.rotateTableAccess(...a);
+    this.setRequireTableSessionLock = (enabled) => this.floorOrder.setRequireTableSessionLock(enabled);
+    this.verifyGuestTableSession = (tableId, sessionId, accessNonce) => this.floorOrder.verifyGuestTableSession(tableId, sessionId, accessNonce);
     // Inventory
     this.adjustInventory = (...a) => this.inventorySvc.adjustInventory(...a);
     this.upsertInventoryItem = (...a) => this.inventorySvc.upsertInventoryItem(...a);
@@ -6599,6 +6897,7 @@ var store = new RestaurantStore();
 
 // server/middleware/auth.ts
 var DEVICE_COOKIE_NAME = "sg_device_token";
+var GUEST_COOKIE_NAME = "sg_guest_token";
 function parseCookies(req) {
   const header = req.headers.cookie;
   const out = {};
@@ -6641,6 +6940,37 @@ function clearDeviceCookie(res, req) {
   const https = isHttpsRequest(req);
   const parts = [
     `${DEVICE_COOKIE_NAME}=`,
+    "Path=/",
+    "HttpOnly",
+    "Max-Age=0"
+  ];
+  if (https) {
+    parts.push("Secure", "SameSite=None", "Partitioned");
+  } else {
+    parts.push("SameSite=Lax");
+  }
+  res.setHeader("Set-Cookie", parts.join("; "));
+}
+function setGuestCookie(res, req, token) {
+  const https = isHttpsRequest(req);
+  const parts = [
+    `${GUEST_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    "Path=/",
+    "HttpOnly",
+    "Max-Age=43200"
+    // 12 hours max single meal visit
+  ];
+  if (https) {
+    parts.push("Secure", "SameSite=None", "Partitioned");
+  } else {
+    parts.push("SameSite=Lax");
+  }
+  res.setHeader("Set-Cookie", parts.join("; "));
+}
+function clearGuestCookie(res, req) {
+  const https = isHttpsRequest(req);
+  const parts = [
+    `${GUEST_COOKIE_NAME}=`,
     "Path=/",
     "HttpOnly",
     "Max-Age=0"
@@ -6717,6 +7047,73 @@ function requireStaffPermission(permission) {
     req.deviceId = verified.deviceId;
     next();
   };
+}
+function extractVerifiedGuestSession(req, expectedTableId) {
+  const staffBearer = extractBearerVerified(req);
+  if (staffBearer) {
+    return { valid: true, isStaffPreview: true, tableId: expectedTableId };
+  }
+  const headerToken = String(req.headers["x-guest-token"] || "").trim();
+  const cookies = parseCookies(req);
+  const cookieToken = cookies[GUEST_COOKIE_NAME] || "";
+  const candidates = [headerToken, cookieToken].filter(Boolean);
+  for (const token of candidates) {
+    const parsed = verifyGuestToken(token);
+    if (!parsed) continue;
+    if (expectedTableId && parsed.tableId !== expectedTableId) continue;
+    if (store.verifyGuestTableSession(parsed.tableId, parsed.sessionId, parsed.accessNonce)) {
+      return {
+        valid: true,
+        isStaffPreview: false,
+        tableId: parsed.tableId,
+        sessionId: parsed.sessionId
+      };
+    }
+  }
+  return { valid: false, isStaffPreview: false };
+}
+function requireValidGuestOrStaffSession(req, res, next) {
+  const targetTableId = String(
+    req.body?.tableId || req.body?.tableA || req.query?.tableId || ""
+  ).trim();
+  const staffBearer = extractBearerVerified(req);
+  if (staffBearer) {
+    req.staffId = staffBearer.staffId;
+    req.deviceId = staffBearer.deviceId;
+    req.isStaffPreview = true;
+    req.guestTableId = targetTableId || void 0;
+    next();
+    return;
+  }
+  const pubState = store.getGuestSafeState();
+  const targetTable = pubState.tables.find((t) => t.id === targetTableId);
+  if (targetTable?.guestAccessLocked) {
+    res.status(403).json({
+      code: "SESSION_LOCKED",
+      error: "This table QR access is locked by staff. Ask your waiter to unlock."
+    });
+    return;
+  }
+  const lockRequired = pubState.settings.requireTableSessionLock !== false;
+  if (!lockRequired) {
+    next();
+    return;
+  }
+  if (!targetTableId) {
+    res.status(400).json({ error: "Table ID is required." });
+    return;
+  }
+  const guestCheck = extractVerifiedGuestSession(req, targetTableId);
+  if (!guestCheck.valid) {
+    res.status(403).json({
+      code: "SESSION_LOCKED",
+      error: "Your table session has ended or is not activated yet. Ask your waiter for the 4-digit Table Code or tap Request Activation."
+    });
+    return;
+  }
+  req.isStaffPreview = false;
+  req.guestTableId = guestCheck.tableId;
+  next();
 }
 function requirePrimaryOwner(req, res, next) {
   requireStaffPermission("rbac:manage")(req, res, () => {
@@ -7584,6 +7981,57 @@ function registerFloorKdsMenuRoutes(app2, broadcastState) {
     broadcastState("table:updated", { tableId: req.params.id });
     res.json({ ok: true, state: store.getScopedStateForStaff(req.staffId) });
   });
+  app2.post(
+    "/api/tables/:id/checkin-decision",
+    requireStaffPermission("floor:manage"),
+    (req, res) => {
+      const approve = Boolean(req.body?.approve);
+      const result = store.decideGuestCheckIn(req.params.id, approve);
+      if (!result.ok) {
+        res.status(404).json({ error: result.error });
+        return;
+      }
+      broadcastState("table:checkin_decided", { tableId: req.params.id, approve });
+      res.json({
+        ok: true,
+        approved: result.approved,
+        state: store.getScopedStateForStaff(req.staffId)
+      });
+    }
+  );
+  app2.post(
+    "/api/tables/:id/rotate-lock",
+    requireStaffPermission("floor:manage"),
+    (req, res) => {
+      const lockOnly = Boolean(req.body?.lockOnly);
+      const unlock = Boolean(req.body?.unlock);
+      const result = store.rotateTableAccess(req.params.id, { lockOnly, unlock });
+      if (!result.ok) {
+        res.status(404).json({ error: result.error });
+        return;
+      }
+      broadcastState("table:lock_updated", { tableId: req.params.id, locked: result.locked });
+      res.json({
+        ok: true,
+        tablePin: result.tablePin,
+        locked: result.locked,
+        state: store.getScopedStateForStaff(req.staffId)
+      });
+    }
+  );
+  app2.post(
+    "/api/settings/table-lock",
+    requireStaffPermission("menu:edit"),
+    (req, res) => {
+      const enabled = store.setRequireTableSessionLock(Boolean(req.body?.enabled));
+      broadcastState("settings:table_lock_updated", { enabled });
+      res.json({
+        ok: true,
+        requireTableSessionLock: enabled,
+        state: store.getScopedStateForStaff(req.staffId)
+      });
+    }
+  );
   app2.post("/api/tables/:id/message", requireStaffPermission(), (req, res) => {
     const canMsg = store.isPrimaryOwner(req.staffId) || store.hasPermission(req.staffId, "orders:accept") || store.hasPermission(req.staffId, "floor:manage") || store.hasPermission(req.staffId, "floor:view") || store.hasPermission(req.staffId, "kds:bump");
     if (!canMsg) {
@@ -7770,111 +8218,225 @@ function registerFloorKdsMenuRoutes(app2, broadcastState) {
 
 // server/routes/guestRoutes.ts
 function registerGuestRoutes(app2, broadcastState) {
-  app2.post("/api/guest/orders", (req, res) => {
-    const { tableId, items } = req.body || {};
-    const result = store.placeGuestOrder(String(tableId || ""), items);
-    if (!result.ok) {
-      res.status(400).json({ error: result.error });
-      return;
-    }
-    broadcastState("order:created", { orderId: result.order.id, tableId });
-    res.json({ order: result.order, state: store.getGuestSafeState() });
-  });
-  app2.post("/api/guest/call-waiter", (req, res) => {
-    const { tableId, reason } = req.body || {};
-    const ok = store.callWaiter(String(tableId || ""), typeof reason === "string" ? reason : "");
-    if (!ok) {
-      res.status(404).json({ error: "Table not found." });
-      return;
-    }
-    broadcastState("waiter:called", { tableId });
-    res.json({ ok: true, state: store.getGuestSafeState() });
-  });
-  app2.post("/api/guest/waiter-confirm", (req, res) => {
-    const { tableId, confirmed } = req.body || {};
-    const result = store.confirmWaiterArrival(String(tableId || ""), Boolean(confirmed));
-    if (!result.ok) {
-      res.status(404).json({ error: result.error });
-      return;
-    }
-    broadcastState("waiter:guest_confirmed", { tableId, confirmed: result.confirmed });
-    res.json({ ok: true, confirmed: result.confirmed, state: store.getGuestSafeState() });
-  });
-  app2.post("/api/guest/messages/read", (req, res) => {
-    const { tableId } = req.body || {};
-    const ok = store.markGuestMessagesRead(String(tableId || ""));
-    if (!ok) {
-      res.status(404).json({ error: "Table not found." });
-      return;
-    }
-    broadcastState("guest:message_read", { tableId });
-    res.json({ ok: true, state: store.getGuestSafeState() });
-  });
-  app2.post("/api/guest/waiter-review", (req, res) => {
-    const { tableId, waiterId, rating, comment, suggestion } = req.body || {};
-    const result = store.submitWaiterReview({
-      tableId: String(tableId || ""),
-      waiterId: String(waiterId || ""),
-      rating: Number(rating || 5),
-      comment: typeof comment === "string" ? comment : "",
-      suggestion: typeof suggestion === "string" ? suggestion : ""
+  app2.get("/api/guest/session-status", (req, res) => {
+    const tableId = String(req.query?.tableId || "").trim();
+    const safeState = store.getGuestSafeState();
+    const table = safeState.tables.find((t) => t.id === tableId);
+    const lockRequired = safeState.settings.requireTableSessionLock !== false;
+    const verified = tableId ? extractVerifiedGuestSession(req, tableId) : { valid: false, isStaffPreview: false };
+    const unlocked = Boolean(
+      verified.isStaffPreview || table && !table.guestAccessLocked && (verified.valid || !lockRequired && table.status !== "free")
+    );
+    res.json({
+      tableId,
+      unlocked,
+      staffPreview: verified.isStaffPreview,
+      requireTableSessionLock: lockRequired,
+      sessionId: table?.currentSessionId || null,
+      accessEpoch: table?.guestAccessEpoch ?? 1,
+      locked: Boolean(table?.guestAccessLocked),
+      status: table?.status || "free"
     });
+  });
+  app2.post("/api/guest/unlock-pin", verifySameOriginOrCustomHeader, (req, res) => {
+    const { tableId, pin } = req.body || {};
+    const result = store.unlockGuestWithPin(String(tableId || ""), String(pin || ""));
     if (!result.ok) {
-      res.status(400).json({ error: result.error });
+      res.status(403).json({ error: result.error, code: "INVALID_TABLE_PIN" });
       return;
     }
-    broadcastState("waiter:reviewed", { reviewId: result.review.id, waiterId: result.review.waiterId });
-    res.json({ review: result.review, state: store.getGuestSafeState() });
-  });
-  app2.post("/api/guest/chef-review", (req, res) => {
-    const { tableId, chefId, dishId, rating, comment, suggestion } = req.body || {};
-    const result = store.submitChefReview({
-      tableId: String(tableId || ""),
-      chefId: String(chefId || ""),
-      dishId: typeof dishId === "string" ? dishId : null,
-      rating: Number(rating || 5),
-      comment: typeof comment === "string" ? comment : "",
-      suggestion: typeof suggestion === "string" ? suggestion : ""
+    const guestToken = signGuestToken(result.table.id, result.sessionId, result.accessNonce);
+    setGuestCookie(res, req, guestToken);
+    broadcastState("table:guest_unlocked", { tableId: result.table.id });
+    res.json({
+      ok: true,
+      guestToken,
+      sessionId: result.sessionId,
+      accessEpoch: result.table.guestAccessEpoch ?? 1,
+      state: store.getGuestSafeState()
     });
+  });
+  app2.post("/api/guest/request-checkin", verifySameOriginOrCustomHeader, (req, res) => {
+    const { tableId, guestCount } = req.body || {};
+    const parsedCount = guestCount !== void 0 ? Number(guestCount) : void 0;
+    const result = store.requestGuestCheckIn(String(tableId || ""), parsedCount);
     if (!result.ok) {
       res.status(400).json({ error: result.error });
       return;
     }
-    broadcastState("chef:reviewed", { reviewId: result.review.id, chefId: result.review.chefId });
-    res.json({ review: result.review, state: store.getGuestSafeState() });
-  });
-  app2.post("/api/guest/unified-review", (req, res) => {
-    const { tableId, restaurant, chef, waiter } = req.body || {};
-    const result = store.submitUnifiedGuestReview({
-      tableId: String(tableId || ""),
-      restaurant: restaurant && typeof restaurant === "object" ? restaurant : null,
-      chef: chef && typeof chef === "object" ? chef : null,
-      waiter: waiter && typeof waiter === "object" ? waiter : null
+    broadcastState("table:checkin_requested", { tableId });
+    res.json({
+      ok: true,
+      requestId: result.requestId,
+      state: store.getGuestSafeState()
     });
+  });
+  app2.post("/api/guest/claim-approved", verifySameOriginOrCustomHeader, (req, res) => {
+    const { tableId, requestId } = req.body || {};
+    const result = store.claimApprovedGuestCheckIn(String(tableId || ""), String(requestId || ""));
     if (!result.ok) {
-      res.status(400).json({ error: result.error });
+      res.status(403).json({ error: result.error, code: "SESSION_LOCKED" });
       return;
     }
-    broadcastState("review:unified_submitted", { tableId, submittedCount: result.submittedCount });
-    res.json({ ok: true, submittedCount: result.submittedCount, state: store.getGuestSafeState() });
-  });
-  app2.post("/api/guest/pay", (req, res) => {
-    const { tableId, tipPct, customTip, splitWays, method } = req.body || {};
-    const result = store.payTableBill({
-      tableId: String(tableId || ""),
-      tipPct: Number(tipPct || 0),
-      customTip: typeof customTip === "number" ? customTip : void 0,
-      splitWays: Number(splitWays || 1),
-      method: ["Cash", "Bank Transfer", "Card", "JazzCash"].includes(method) ? method : "JazzCash"
+    const guestToken = signGuestToken(result.table.id, result.sessionId, result.accessNonce);
+    setGuestCookie(res, req, guestToken);
+    broadcastState("table:guest_unlocked", { tableId: result.table.id });
+    res.json({
+      ok: true,
+      guestToken,
+      sessionId: result.sessionId,
+      accessEpoch: result.table.guestAccessEpoch ?? 1,
+      state: store.getGuestSafeState()
     });
-    if (!result.ok) {
-      res.status(400).json({ error: result.error });
-      return;
-    }
-    broadcastState("payment:completed", { receiptNumber: result.payment.receiptNumber });
-    res.json({ payment: result.payment, state: store.getGuestSafeState() });
   });
-  app2.post("/api/guest/receipt-email", (req, res) => {
+  app2.post(
+    "/api/guest/orders",
+    verifySameOriginOrCustomHeader,
+    requireValidGuestOrStaffSession,
+    (req, res) => {
+      const { tableId, items } = req.body || {};
+      const result = store.placeGuestOrder(String(tableId || ""), items, {
+        isStaffPreview: Boolean(req.isStaffPreview)
+      });
+      if (!result.ok) {
+        res.status(400).json({ error: result.error });
+        return;
+      }
+      broadcastState("order:created", { orderId: result.order.id, tableId });
+      res.json({ order: result.order, state: store.getGuestSafeState() });
+    }
+  );
+  app2.post(
+    "/api/guest/call-waiter",
+    verifySameOriginOrCustomHeader,
+    requireValidGuestOrStaffSession,
+    (req, res) => {
+      const { tableId, reason } = req.body || {};
+      const ok = store.callWaiter(String(tableId || ""), typeof reason === "string" ? reason : "");
+      if (!ok) {
+        res.status(404).json({ error: "Table not found." });
+        return;
+      }
+      broadcastState("waiter:called", { tableId });
+      res.json({ ok: true, state: store.getGuestSafeState() });
+    }
+  );
+  app2.post(
+    "/api/guest/waiter-confirm",
+    verifySameOriginOrCustomHeader,
+    requireValidGuestOrStaffSession,
+    (req, res) => {
+      const { tableId, confirmed } = req.body || {};
+      const result = store.confirmWaiterArrival(String(tableId || ""), Boolean(confirmed));
+      if (!result.ok) {
+        res.status(404).json({ error: result.error });
+        return;
+      }
+      broadcastState("waiter:guest_confirmed", { tableId, confirmed: result.confirmed });
+      res.json({ ok: true, confirmed: result.confirmed, state: store.getGuestSafeState() });
+    }
+  );
+  app2.post(
+    "/api/guest/messages/read",
+    verifySameOriginOrCustomHeader,
+    requireValidGuestOrStaffSession,
+    (req, res) => {
+      const { tableId } = req.body || {};
+      const ok = store.markGuestMessagesRead(String(tableId || ""));
+      if (!ok) {
+        res.status(404).json({ error: "Table not found." });
+        return;
+      }
+      broadcastState("guest:message_read", { tableId });
+      res.json({ ok: true, state: store.getGuestSafeState() });
+    }
+  );
+  app2.post(
+    "/api/guest/waiter-review",
+    verifySameOriginOrCustomHeader,
+    requireValidGuestOrStaffSession,
+    (req, res) => {
+      const { tableId, waiterId, rating, comment, suggestion } = req.body || {};
+      const result = store.submitWaiterReview({
+        tableId: String(tableId || ""),
+        waiterId: String(waiterId || ""),
+        rating: Number(rating || 5),
+        comment: typeof comment === "string" ? comment : "",
+        suggestion: typeof suggestion === "string" ? suggestion : ""
+      });
+      if (!result.ok) {
+        res.status(400).json({ error: result.error });
+        return;
+      }
+      broadcastState("waiter:reviewed", { reviewId: result.review.id, waiterId: result.review.waiterId });
+      res.json({ review: result.review, state: store.getGuestSafeState() });
+    }
+  );
+  app2.post(
+    "/api/guest/chef-review",
+    verifySameOriginOrCustomHeader,
+    requireValidGuestOrStaffSession,
+    (req, res) => {
+      const { tableId, chefId, dishId, rating, comment, suggestion } = req.body || {};
+      const result = store.submitChefReview({
+        tableId: String(tableId || ""),
+        chefId: String(chefId || ""),
+        dishId: typeof dishId === "string" ? dishId : null,
+        rating: Number(rating || 5),
+        comment: typeof comment === "string" ? comment : "",
+        suggestion: typeof suggestion === "string" ? suggestion : ""
+      });
+      if (!result.ok) {
+        res.status(400).json({ error: result.error });
+        return;
+      }
+      broadcastState("chef:reviewed", { reviewId: result.review.id, chefId: result.review.chefId });
+      res.json({ review: result.review, state: store.getGuestSafeState() });
+    }
+  );
+  app2.post(
+    "/api/guest/unified-review",
+    verifySameOriginOrCustomHeader,
+    requireValidGuestOrStaffSession,
+    (req, res) => {
+      const { tableId, restaurant, chef, waiter } = req.body || {};
+      const result = store.submitUnifiedGuestReview({
+        tableId: String(tableId || ""),
+        restaurant: restaurant && typeof restaurant === "object" ? restaurant : null,
+        chef: chef && typeof chef === "object" ? chef : null,
+        waiter: waiter && typeof waiter === "object" ? waiter : null
+      });
+      if (!result.ok) {
+        res.status(400).json({ error: result.error });
+        return;
+      }
+      broadcastState("review:unified_submitted", { tableId, submittedCount: result.submittedCount });
+      res.json({ ok: true, submittedCount: result.submittedCount, state: store.getGuestSafeState() });
+    }
+  );
+  app2.post(
+    "/api/guest/pay",
+    verifySameOriginOrCustomHeader,
+    requireValidGuestOrStaffSession,
+    (req, res) => {
+      const { tableId, tipPct, customTip, splitWays, method } = req.body || {};
+      const result = store.payTableBill({
+        tableId: String(tableId || ""),
+        tipPct: Number(tipPct || 0),
+        customTip: typeof customTip === "number" ? customTip : void 0,
+        splitWays: Number(splitWays || 1),
+        method: ["Cash", "Bank Transfer", "Card", "JazzCash"].includes(method) ? method : "JazzCash"
+      });
+      if (!result.ok) {
+        res.status(400).json({ error: result.error });
+        return;
+      }
+      clearGuestCookie(res, req);
+      broadcastState("payment:completed", { receiptNumber: result.payment.receiptNumber });
+      res.json({ payment: result.payment, state: store.getGuestSafeState() });
+    }
+  );
+  app2.post("/api/guest/receipt-email", verifySameOriginOrCustomHeader, (req, res) => {
     const { paymentId, email } = req.body || {};
     const ok = store.sendReceiptEmail(String(paymentId || ""), String(email || ""));
     if (!ok) {
@@ -7884,7 +8446,7 @@ function registerGuestRoutes(app2, broadcastState) {
     broadcastState("receipt:emailed", { paymentId });
     res.json({ ok: true, state: store.getGuestSafeState() });
   });
-  app2.post("/api/guest/review", (req, res) => {
+  app2.post("/api/guest/review", verifySameOriginOrCustomHeader, (req, res) => {
     const { paymentId, rating, comment } = req.body || {};
     const ok = store.submitReview(String(paymentId || ""), Number(rating || 5), String(comment || ""));
     if (!ok) {
@@ -7894,43 +8456,58 @@ function registerGuestRoutes(app2, broadcastState) {
     broadcastState("review:posted", { paymentId });
     res.json({ ok: true, state: store.getGuestSafeState() });
   });
-  app2.post("/api/guest/redeem-reward", (req, res) => {
-    const ok = store.redeemTableReward(String(req.body?.tableId || ""));
-    if (!ok) {
-      res.status(400).json({ error: "Not enough reward points yet." });
-      return;
+  app2.post(
+    "/api/guest/redeem-reward",
+    verifySameOriginOrCustomHeader,
+    requireValidGuestOrStaffSession,
+    (req, res) => {
+      const ok = store.redeemTableReward(String(req.body?.tableId || ""));
+      if (!ok) {
+        res.status(400).json({ error: "Not enough reward points yet." });
+        return;
+      }
+      broadcastState("reward:redeemed", { tableId: req.body?.tableId });
+      res.json({ ok: true, state: store.getGuestSafeState() });
     }
-    broadcastState("reward:redeemed", { tableId: req.body?.tableId });
-    res.json({ ok: true, state: store.getGuestSafeState() });
-  });
-  app2.post("/api/guest/game/move", (req, res) => {
-    const { roomId, index, symbol, mode, tableA, tableB } = req.body || {};
-    const game = store.makeGameMove(
-      String(roomId || "T7-T3"),
-      Number(index),
-      symbol === "O" ? "O" : "X",
-      mode === "vs_bot" ? "vs_bot" : "pvp_tables",
-      tableA,
-      tableB
-    );
-    if (!game) {
-      res.status(400).json({ error: "Invalid game move." });
-      return;
+  );
+  app2.post(
+    "/api/guest/game/move",
+    verifySameOriginOrCustomHeader,
+    requireValidGuestOrStaffSession,
+    (req, res) => {
+      const { roomId, index, symbol, mode, tableA, tableB } = req.body || {};
+      const game = store.makeGameMove(
+        String(roomId || "T7-T3"),
+        Number(index),
+        symbol === "O" ? "O" : "X",
+        mode === "vs_bot" ? "vs_bot" : "pvp_tables",
+        tableA,
+        tableB
+      );
+      if (!game) {
+        res.status(400).json({ error: "Invalid game move." });
+        return;
+      }
+      broadcastState("game:updated", { roomId: game.id });
+      res.json({ game, state: store.getGuestSafeState() });
     }
-    broadcastState("game:updated", { roomId: game.id });
-    res.json({ game, state: store.getGuestSafeState() });
-  });
-  app2.post("/api/guest/game/reset", (req, res) => {
-    const { roomId, mode, tableA, tableB } = req.body || {};
-    const game = store.resetGame(
-      String(roomId || "T7-T3"),
-      mode === "vs_bot" ? "vs_bot" : "pvp_tables",
-      String(tableA || "T7"),
-      String(tableB || "T3")
-    );
-    broadcastState("game:reset", { roomId: game.id });
-    res.json({ game, state: store.getGuestSafeState() });
-  });
+  );
+  app2.post(
+    "/api/guest/game/reset",
+    verifySameOriginOrCustomHeader,
+    requireValidGuestOrStaffSession,
+    (req, res) => {
+      const { roomId, mode, tableA, tableB } = req.body || {};
+      const game = store.resetGame(
+        String(roomId || "T7-T3"),
+        mode === "vs_bot" ? "vs_bot" : "pvp_tables",
+        String(tableA || "T7"),
+        String(tableB || "T3")
+      );
+      broadcastState("game:reset", { roomId: game.id });
+      res.json({ game, state: store.getGuestSafeState() });
+    }
+  );
 }
 
 // server/routes/inventoryRoutes.ts

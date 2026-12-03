@@ -12,6 +12,7 @@ import {
   Gamepad2,
   Home,
   KeyRound,
+  Lock,
   MessageSquare,
   RefreshCw,
   Send,
@@ -40,10 +41,12 @@ import { playAlertChime, sendBrowserNotification } from '../utils/soundAlerts';
 import {
   GuestLangMode,
   URDU_DISHES,
+  URDU_ZONES,
   bi,
 } from '../utils/urduGuestCopy';
 import type { ToastTone } from './layout/ToastStack';
 import { GuestHomeTab } from './guest/GuestHomeTab';
+import { GuestLockScreen } from './guest/GuestLockScreen';
 import { GuestMenuTab } from './guest/GuestMenuTab';
 import { GuestPayTab } from './guest/GuestPayTab';
 import { GuestReviewHubTab } from './guest/GuestReviewHubTab';
@@ -69,6 +72,8 @@ interface GuestMobileViewProps {
   onRetryConnection?: () => Promise<boolean>;
   pushToast?: (tone: ToastTone, text: string) => void;
   soundEnabled?: boolean;
+  onOpenStaffLogin?: () => void;
+  setGuestTokenForTable?: (tableId: string, token: string | null) => void;
 }
 
 export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
@@ -82,6 +87,8 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
   onRetryConnection,
   pushToast,
   soundEnabled = true,
+  onOpenStaffLogin,
+  setGuestTokenForTable,
 }) => {
   const [lang, setLang] = useState<GuestLangMode>('bilingual');
   const [activeTab, setActiveTab] = useState<GuestTab>('home');
@@ -126,7 +133,7 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
   const [waiterReviewDone, setWaiterReviewDone] = useState<string | null>(null);
   const [submittingWaiterReview, setSubmittingWaiterReview] = useState(false);
 
-  // Unified Review Hub (Restaurant + Chef/Dish + Waiter + Suggestions)
+  // Unified Review Hub
   const [includeRestRev, setIncludeRestRev] = useState(true);
   const [restRevRating, setRestRevRating] = useState(5);
   const [restRevComment, setRestRevComment] = useState('');
@@ -157,6 +164,15 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
   const [reviewSubmitted, setReviewSubmitted] = useState(false);
   const [messagesOpen, setMessagesOpen] = useState(false);
 
+  // Table Session Anti-Troll Lock State
+  const [sessionUnlocked, setSessionUnlocked] = useState<boolean>(phoneFrame);
+  const [staffPreviewUnlocked, setStaffPreviewUnlocked] = useState<boolean>(false);
+  const [staffPreviewManualBypass, setStaffPreviewManualBypass] = useState<boolean>(false);
+  const [unlockedMeta, setUnlockedMeta] = useState<{ sessionId: string; epoch: number } | null>(null);
+  const [sessionEndedNotice, setSessionEndedNotice] = useState(false);
+  const [pendingRequestId, setPendingRequestId] = useState<string | null>(null);
+  const claimingApprovalRef = useRef(false);
+
   const effectiveOnline = browserOnline && !isOfflineFallback && !simulatedOffline;
   const seenGuestSessionKeyRef = useRef<string | null>(null);
   const seenGuestMsgIdsRef = useRef<Set<string>>(new Set());
@@ -182,6 +198,141 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
     () => state.tables.find((t) => t.id === tableId) || state.tables[0],
     [state.tables, tableId]
   );
+
+  const lockRequired = state.settings.requireTableSessionLock !== false;
+  const currentEpoch = table.guestAccessEpoch ?? 1;
+
+  // Verify cookie/session status with server on load and whenever table session/epoch changes
+  useEffect(() => {
+    let cancelled = false;
+    const checkStatus = async () => {
+      try {
+        const res = await fetch(
+          `/api/guest/session-status?tableId=${encodeURIComponent(table.id)}`,
+          { cache: 'no-store', credentials: 'same-origin' }
+        );
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as {
+          unlocked: boolean;
+          staffPreview: boolean;
+          sessionId: string | null;
+          accessEpoch: number;
+        };
+        if (cancelled) return;
+        setStaffPreviewUnlocked(Boolean(data.staffPreview));
+        if (phoneFrame && data.staffPreview) {
+          setSessionUnlocked(true);
+          return;
+        }
+        if (data.unlocked && data.sessionId) {
+          setSessionUnlocked(true);
+          setUnlockedMeta({ sessionId: data.sessionId, epoch: data.accessEpoch });
+          setSessionEndedNotice(false);
+        } else {
+          setSessionUnlocked(false);
+        }
+      } catch {
+        // offline fallback keeps current state
+      }
+    };
+    void checkStatus();
+    return () => {
+      cancelled = true;
+    };
+  }, [table.id, table.currentSessionId, currentEpoch, table.status, table.guestAccessLocked, phoneFrame]);
+
+  // Immediately lock standalone guest if staff frees table, clears bill, or rotates PIN/lock
+  useEffect(() => {
+    if (phoneFrame && (staffPreviewUnlocked || staffPreviewManualBypass)) return;
+    if (!lockRequired) {
+      const active = table.status !== 'free' && !table.guestAccessLocked;
+      setSessionUnlocked(active);
+      return;
+    }
+    if (table.status === 'free' || table.guestAccessLocked) {
+      if (sessionUnlocked) {
+        setSessionEndedNotice(true);
+        setCart([]);
+        setCartOpen(false);
+        setGuestTokenForTable?.(table.id, null);
+      }
+      setSessionUnlocked(false);
+      setUnlockedMeta(null);
+      return;
+    }
+    if (
+      unlockedMeta &&
+      (unlockedMeta.sessionId !== table.currentSessionId || unlockedMeta.epoch !== currentEpoch)
+    ) {
+      setSessionUnlocked(false);
+      setUnlockedMeta(null);
+      setSessionEndedNotice(true);
+      setCart([]);
+      setCartOpen(false);
+      setGuestTokenForTable?.(table.id, null);
+    }
+  }, [
+    table.id,
+    table.status,
+    table.guestAccessLocked,
+    table.currentSessionId,
+    currentEpoch,
+    lockRequired,
+    phoneFrame,
+    staffPreviewUnlocked,
+    staffPreviewManualBypass,
+    sessionUnlocked,
+    unlockedMeta,
+    setGuestTokenForTable,
+  ]);
+
+  // Auto-claim approved waiter activation request using our in-memory requestId
+  useEffect(() => {
+    if (
+      !pendingRequestId ||
+      claimingApprovalRef.current ||
+      table.guestCheckInRequest?.status !== 'approved'
+    ) {
+      return;
+    }
+    claimingApprovalRef.current = true;
+    void (async () => {
+      const res = await apiCall<{
+        guestToken: string;
+        sessionId: string;
+        accessEpoch: number;
+      }>('/api/guest/claim-approved', 'POST', {
+        tableId: table.id,
+        requestId: pendingRequestId,
+      });
+      claimingApprovalRef.current = false;
+      if (res.ok && res.data?.guestToken) {
+        setGuestTokenForTable?.(table.id, res.data.guestToken);
+        setUnlockedMeta({ sessionId: res.data.sessionId, epoch: res.data.accessEpoch });
+        setSessionUnlocked(true);
+        setSessionEndedNotice(false);
+        setPendingRequestId(null);
+        playAlertChime('ready', soundEnabled);
+        pushToast?.('success', `${table.label} activated! You can order now.`);
+      } else {
+        setPendingRequestId(null);
+      }
+    })();
+  }, [
+    pendingRequestId,
+    table.id,
+    table.label,
+    table.guestCheckInRequest?.status,
+    apiCall,
+    setGuestTokenForTable,
+    soundEnabled,
+    pushToast,
+  ]);
+
+  const isGuestLocked =
+    !(phoneFrame && (staffPreviewUnlocked || staffPreviewManualBypass)) &&
+    !sessionUnlocked &&
+    !latestPayment;
 
   const waiterOptions = useMemo(() => {
     const list = state.staff.filter((s) => s.role === 'waiter' || s.role === 'manager');
@@ -248,7 +399,7 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
     [tableMessages]
   );
 
-  // Live sound + toast notification for incoming personal messages & order updates on guest's table
+  // Live sound + toast notification for incoming personal messages & order updates
   useEffect(() => {
     const sessionKey = `${table.id}:${table.currentSessionId}`;
     if (seenGuestSessionKeyRef.current !== sessionKey) {
@@ -262,7 +413,7 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
       if (!seenGuestMsgIdsRef.current.has(m.id)) {
         seenGuestMsgIdsRef.current.add(m.id);
         playAlertChime('message', soundEnabled);
-        pushToast?.('mobile', `💬 Message from ${m.senderName}: ${m.message}`);
+        pushToast?.('mobile', `💬 ${m.senderName}: ${m.message}`);
         sendBrowserNotification(
           `${state.settings.restaurantName} · ${table.label}`,
           `${m.senderName}: ${m.message}`,
@@ -278,10 +429,10 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
       if (prevStatus && prevStatus !== ord.status) {
         if (ord.status === 'in_kitchen') {
           playAlertChime('message', soundEnabled);
-          pushToast?.('info', `👨‍🍳 Order ${ord.orderNumber} accepted — cooking now!`);
+          pushToast?.('info', `Order ${ord.orderNumber} is cooking now`);
         } else if (ord.status === 'ready') {
           playAlertChime('ready', soundEnabled);
-          pushToast?.('success', `🍽️ Order ${ord.orderNumber} is READY! Serving shortly.`);
+          pushToast?.('success', `Order ${ord.orderNumber} is ready!`);
           sendBrowserNotification(
             `${table.label} · Order ${ord.orderNumber} Ready`,
             'Your food is ready and being served!',
@@ -289,10 +440,10 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
           );
         } else if (ord.status === 'served') {
           playAlertChime('message', soundEnabled);
-          pushToast?.('success', `✅ Order ${ord.orderNumber} served. Enjoy your meal!`);
+          pushToast?.('success', `Order ${ord.orderNumber} served`);
         } else if (ord.status === 'rejected') {
           playAlertChime('urgent', soundEnabled);
-          pushToast?.('error', `Order ${ord.orderNumber} was declined — staff is assisting.`);
+          pushToast?.('error', `Order ${ord.orderNumber} declined — staff assisting`);
         }
       }
     }
@@ -466,6 +617,7 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
   }, [cart]);
 
   const flushPendingOrders = useCallback(async () => {
+    if (isGuestLocked) return;
     const forTable = pendingOrders.filter((p) => p.tableId === table.id);
     if (forTable.length === 0) return;
 
@@ -482,7 +634,7 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
               : { menuItemId: c.menuItemId, size: c.size, qty: c.qty }
           ),
         },
-        `Saved order sent from ${table.label} to kitchen!`
+        `Saved order sent from ${table.label}`
       );
       if (res.ok) {
         sentIds.push(pending.id);
@@ -494,13 +646,13 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
       setPendingOrders((prev) => prev.filter((p) => !sentIds.includes(p.id)));
       setConnectPromptOpen(false);
     }
-  }, [apiCall, pendingOrders, table.id, table.label]);
+  }, [apiCall, isGuestLocked, pendingOrders, table.id, table.label]);
 
   useEffect(() => {
-    if (effectiveOnline && pendingOrders.some((p) => p.tableId === table.id)) {
+    if (!isGuestLocked && effectiveOnline && pendingOrders.some((p) => p.tableId === table.id)) {
       flushPendingOrders();
     }
-  }, [effectiveOnline, flushPendingOrders, pendingOrders, table.id]);
+  }, [effectiveOnline, flushPendingOrders, isGuestLocked, pendingOrders, table.id]);
 
   const handleSendOrder = async () => {
     if (cart.length === 0 || submittingOrder) return;
@@ -533,7 +685,7 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
             : { menuItemId: c.menuItemId, size: c.size, qty: c.qty }
         ),
       },
-      `Order sent from ${table.label} to staff!`
+      `Order sent from ${table.label}!`
     );
     setSubmittingOrder(false);
     if (res.ok) {
@@ -565,19 +717,15 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
       setSimulatedOffline(false);
       setWifiAuthMessage({
         tone: 'ok',
-        text: bi(
-          lang,
-          'Internet connected! Syncing live...',
-          'انٹرنیٹ کنیکٹ ہو گیا! لائیو سنک ہو رہا ہے...'
-        ),
+        text: bi(lang, 'Connected! Syncing live.', 'انٹرنیٹ کنیکٹ ہو گیا!'),
       });
     } else {
       setWifiAuthMessage({
         tone: 'err',
         text: bi(
           lang,
-          'Still offline. Turn on Mobile Data or connect WiFi with the password below.',
-          'ابھی انٹرنیٹ بند ہے۔ موبائل ڈیٹا آن کریں یا نیچے وائی فائی پاسورڈ ڈال کر کنیکٹ کریں۔'
+          'Still offline. Enable Mobile Data or connect WiFi.',
+          'انٹرنیٹ بند ہے۔ موبائل ڈیٹا یا وائی فائی آن کریں۔'
         ),
       });
     }
@@ -590,7 +738,7 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
     if (!entered) {
       setWifiAuthMessage({
         tone: 'err',
-        text: bi(lang, 'Please enter WiFi password.', 'براہ کرم وائی فائی پاسورڈ درج کریں۔'),
+        text: bi(lang, 'Enter WiFi password.', 'وائی فائی پاسورڈ لکھیں۔'),
       });
       return;
     }
@@ -599,8 +747,8 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
         tone: 'err',
         text: bi(
           lang,
-          `Incorrect password. Restaurant WiFi password is ${state.settings.wifiPassword}`,
-          `غلط پاسورڈ۔ ریسٹورنٹ وائی فائی پاسورڈ یہ ہے: ${state.settings.wifiPassword}`
+          `Incorrect password. Try ${state.settings.wifiPassword}`,
+          `غلط پاسورڈ۔ درست پاسورڈ: ${state.settings.wifiPassword}`
         ),
       });
       return;
@@ -614,11 +762,7 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
     setCheckingNet(false);
     setWifiAuthMessage({
       tone: 'ok',
-      text: bi(
-        lang,
-        `Password matched (${state.settings.wifiSsid})! Connected & ready.`,
-        'پاسورڈ درست ہے! اب ایپ آن لائن چل رہی ہے۔'
-      ),
+      text: bi(lang, 'Connected to restaurant WiFi!', 'وائی فائی کنیکٹ ہو گیا!'),
     });
   };
 
@@ -663,6 +807,7 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
     if (activeGame.winner || activeGame.board[idx] !== null) return;
     const sym = gameMode === 'vs_bot' ? 'X' : playerSymbol;
     await apiCall('/api/guest/game/move', 'POST', {
+      tableId: table.id,
       roomId: gameRoomId,
       index: idx,
       symbol: sym,
@@ -674,6 +819,7 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
 
   const handleResetGame = async () => {
     await apiCall('/api/guest/game/reset', 'POST', {
+      tableId: table.id,
       roomId: gameRoomId,
       mode: gameMode,
       tableA: table.id,
@@ -762,20 +908,23 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
   });
 
   const isUrOnly = lang === 'ur';
+  const urZone = URDU_ZONES[table.zone] || table.zone;
 
   const shellContent = (
     <div
       dir={isUrOnly ? 'rtl' : 'ltr'}
-      className="flex flex-col h-full bg-[#F6F7F9] text-gray-900 relative overflow-hidden"
+      className={`flex flex-col h-full bg-[#F7F5F2] text-stone-900 relative overflow-hidden ${
+        isUrOnly ? 'guest-ur-mode' : ''
+      }`}
     >
-      {/* Smartphone Status Bar */}
-      <div
-        dir="ltr"
-        className="px-4 pt-2 pb-1 bg-white flex items-center justify-between text-[11px] font-semibold text-gray-800 shrink-0"
-      >
-        <div className="flex items-center gap-1.5">
-          <span className="font-mono">{currentTimeStr}</span>
-          {phoneFrame && (
+      {/* Decorative Simulator Status Bar — ONLY shown inside desktop phoneFrame preview */}
+      {phoneFrame && (
+        <div
+          dir="ltr"
+          className="px-4 pt-2 pb-1 bg-white flex items-center justify-between text-[11px] font-semibold text-stone-700 shrink-0"
+        >
+          <div className="flex items-center gap-1.5">
+            <span className="font-mono">{currentTimeStr}</span>
             <button
               type="button"
               onClick={() => setSimulatedOffline((v) => !v)}
@@ -784,64 +933,82 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
                   ? 'bg-amber-50 border-amber-300 text-amber-800'
                   : 'bg-emerald-50 border-emerald-200 text-emerald-700'
               }`}
-              title="Toggle offline preview to test scanning QR without WiFi"
+              title="Toggle offline preview"
             >
-              {simulatedOffline ? 'No WiFi Test' : 'Online Test'}
+              {simulatedOffline ? 'Offline Test' : 'Online'}
             </button>
-          )}
+          </div>
+          <div className="flex items-center gap-1.5 text-stone-600">
+            {effectiveOnline ? (
+              <>
+                <Signal className="w-3 h-3 text-emerald-600" />
+                <Wifi className="w-3 h-3 text-emerald-600" />
+              </>
+            ) : (
+              <WifiOff className="w-3 h-3 text-amber-600" />
+            )}
+            <Battery className="w-3.5 h-3.5" />
+          </div>
         </div>
-        <div className="flex items-center gap-1.5 text-gray-700">
-          {effectiveOnline ? (
-            <>
-              <Signal className="w-3 h-3 text-emerald-600" />
-              <Wifi className="w-3 h-3 text-emerald-600" />
-            </>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setConnectPromptOpen(true)}
-              className="inline-flex items-center gap-1 text-[10px] text-amber-700 font-bold"
-              title="No WiFi / Internet"
-            >
-              <WifiOff className="w-3 h-3" />
-              <span>Offline</span>
-            </button>
-          )}
-          <Battery className="w-3.5 h-3.5" />
-        </div>
-      </div>
+      )}
 
-      {/* Mobile App Header with Language Toggle */}
-      <header className="px-3.5 py-2.5 bg-white border-b border-gray-200 flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
+      {/* Clean Native Top App Bar */}
+      <header className="px-3.5 h-14 bg-white/95 backdrop-blur-md border-b border-stone-200/80 flex items-center justify-between gap-2 shrink-0 z-10">
+        <div className="flex items-center gap-2.5 min-w-0">
           <img
             src="/logohowweb.webp"
             alt={state.settings.brandName}
-            className="w-7 h-7 rounded-lg object-cover border border-gray-200 bg-black shrink-0"
+            className="w-9 h-9 rounded-xl object-cover border border-stone-200 bg-black shrink-0 shadow-xs"
           />
           <div className="min-w-0">
-            <div className="text-[10px] font-semibold text-emerald-700 truncate">
-              {bi(lang, state.settings.restaurantName, 'اسپائس گارڈن')} · {table.zone}
+            <div className="text-xs font-extrabold text-stone-900 truncate leading-tight">
+              {isUrOnly ? 'اسپائس گارڈن' : state.settings.restaurantName}
             </div>
-            <h2 className="text-xs font-extrabold text-gray-900 truncate">
-              {bi(lang, table.label, `ٹیبل ${table.number}`)}
-            </h2>
+            <div className="flex items-center gap-1 text-[11px] text-stone-500 mt-0.5 truncate">
+              <span className="font-semibold text-[#8B1E3F]">
+                {isUrOnly ? `ٹیبل ${table.number}` : `Table ${table.number}`}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="truncate">{isUrOnly ? urZone : table.zone}</span>
+            </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0" dir="ltr">
+          <div className="inline-flex bg-stone-100 p-0.5 rounded-xl text-[11px] font-bold">
+            {(
+              [
+                { id: 'en', label: 'EN', cls: '' },
+                { id: 'ur', label: 'اردو', cls: 'font-urdu leading-none pt-0.5' },
+                { id: 'bilingual', label: 'EN+اردو', cls: '' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setLang(opt.id)}
+                className={`px-2 py-1 rounded-lg transition-all ${opt.cls} ${
+                  lang === opt.id
+                    ? 'bg-white text-[#8B1E3F] shadow-xs'
+                    : 'text-stone-500 hover:text-stone-800'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
           <button
             type="button"
             onClick={() => setMessagesOpen((v) => !v)}
-            className={`relative p-1.5 rounded-lg border text-xs transition-colors ${
+            className={`relative w-9 h-9 rounded-xl flex items-center justify-center transition-colors ${
               unreadTableMessages.length > 0
-                ? 'bg-blue-600 border-blue-600 text-white'
-                : 'bg-gray-100 border-gray-200 text-gray-700 hover:bg-gray-200'
+                ? 'bg-blue-600 text-white shadow-xs'
+                : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
             }`}
-            title="Messages & Order Alerts"
             aria-label="Open messages and alerts"
           >
-            <Bell className="w-3.5 h-3.5" />
+            <Bell className="w-4 h-4" />
             {unreadTableMessages.length > 0 && (
               <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-red-600 text-white text-[9px] font-mono font-extrabold flex items-center justify-center">
                 {unreadTableMessages.length}
@@ -849,78 +1016,84 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
             )}
           </button>
 
-          <div className="inline-flex bg-gray-100 p-0.5 rounded-lg text-[10px] font-bold">
-            <button
-              onClick={() => setLang('bilingual')}
-              className={`px-1.5 py-1 rounded-md ${
-                lang === 'bilingual' ? 'bg-white text-[#8B1E3F] shadow-xs' : 'text-gray-500'
-              }`}
-              title="English + Urdu"
+          {phoneFrame && (
+            <select
+              aria-label="Switch table"
+              value={table.id}
+              onChange={(e) => {
+                setLatestPayment(null);
+                setPendingRequestId(null);
+                setSessionEndedNotice(false);
+                onChangeTable(e.target.value);
+              }}
+              className="h-9 text-xs font-bold bg-stone-100 border border-stone-200/80 rounded-xl px-2 text-stone-800 max-w-[68px] focus:outline-none"
             >
-              EN+اردو
-            </button>
-            <button
-              onClick={() => setLang('ur')}
-              className={`px-1.5 py-1 rounded-md ${
-                lang === 'ur' ? 'bg-white text-[#8B1E3F] shadow-xs' : 'text-gray-500'
-              }`}
-              title="Urdu Only"
-            >
-              اردو
-            </button>
-            <button
-              onClick={() => setLang('en')}
-              className={`px-1.5 py-1 rounded-md ${
-                lang === 'en' ? 'bg-white text-[#8B1E3F] shadow-xs' : 'text-gray-500'
-              }`}
-              title="English Only"
-            >
-              EN
-            </button>
-          </div>
+              {Array.from(new Set(state.tables.map((t) => t.zone))).map((zone) => (
+                <optgroup key={zone} label={zone}>
+                  {state.tables
+                    .filter((t) => t.zone === zone)
+                    .map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.id}
+                      </option>
+                    ))}
+                </optgroup>
+              ))}
+            </select>
+          )}
 
-          <select
-            aria-label="Switch table"
-            value={table.id}
-            onChange={(e) => {
-              setLatestPayment(null);
-              onChangeTable(e.target.value);
-            }}
-            className="text-[11px] font-bold bg-gray-100 border border-gray-200 rounded-lg px-1.5 py-1 text-gray-900 max-w-[82px]"
-          >
-            {Array.from(new Set(state.tables.map((t) => t.zone))).map((zone) => (
-              <optgroup key={zone} label={zone}>
-                {state.tables
-                  .filter((t) => t.zone === zone)
-                  .map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.id} · {t.zone}
-                    </option>
-                  ))}
-              </optgroup>
-            ))}
-          </select>
+          {onOpenStaffLogin && (
+            <button
+              type="button"
+              onClick={onOpenStaffLogin}
+              className="w-9 h-9 rounded-xl bg-stone-100 text-stone-500 hover:text-[#8B1E3F] flex items-center justify-center"
+              title="Staff Login"
+              aria-label="Staff Login"
+            >
+              <Lock className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
       </header>
 
-      {/* Scrollable Smartphone Body */}
-      <div className="flex-1 overflow-y-auto p-3.5 space-y-4">
+      {/* Scrollable App Content */}
+      <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4 no-scrollbar">
+        {isGuestLocked ? (
+          <GuestLockScreen
+            state={state}
+            table={table}
+            lang={lang}
+            sessionEndedNotice={sessionEndedNotice}
+            pendingRequestId={pendingRequestId}
+            onSetPendingRequestId={setPendingRequestId}
+            onUnlockSuccess={(guestToken, sessionId, accessEpoch) => {
+              setGuestTokenForTable?.(table.id, guestToken);
+              setUnlockedMeta({ sessionId, epoch: accessEpoch });
+              setSessionUnlocked(true);
+              setSessionEndedNotice(false);
+              setPendingRequestId(null);
+              playAlertChime('ready', soundEnabled);
+            }}
+            apiCall={apiCall}
+            isStaffPreview={Boolean(phoneFrame || staffPreviewUnlocked)}
+            onOpenStaffPreviewUnlock={
+              phoneFrame ? () => setStaffPreviewManualBypass(true) : undefined
+            }
+          />
+        ) : (
+          <>
         {/* Live Personal Messages Banner from Restaurant Staff */}
         {unreadTableMessages.length > 0 && (
-          <div className="bg-blue-50 border-2 border-blue-500 rounded-2xl p-3.5 space-y-2.5 shadow-xs">
+          <div className="bg-blue-50 border border-blue-300 rounded-2xl p-3.5 space-y-2.5 shadow-xs">
             <div className="flex items-center justify-between gap-2">
-              <div className="inline-flex items-center gap-1.5 text-xs font-extrabold text-blue-900">
+              <div className="inline-flex items-center gap-1.5 text-xs font-extrabold text-blue-950">
                 <MessageSquare className="w-4 h-4 text-blue-600 shrink-0" />
                 <span>
-                  {bi(
-                    lang,
-                    'Message from Restaurant Staff',
-                    'ریسٹورنٹ اسٹاف کا ذاتی پیغام'
-                  )}
+                  {bi(lang, 'Staff Message', 'اسٹاف کا پیغام')}
                 </span>
               </div>
-              <span className="px-1.5 py-0.5 rounded bg-blue-600 text-white text-[10px] font-extrabold">
-                {unreadTableMessages.length} NEW
+              <span className="px-2 py-0.5 rounded-full bg-blue-600 text-white text-[10px] font-bold">
+                {unreadTableMessages.length}
               </span>
             </div>
 
@@ -928,15 +1101,15 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
               {unreadTableMessages.map((msg) => (
                 <div
                   key={msg.id}
-                  className="bg-white border border-blue-200 rounded-xl p-2.5 space-y-1"
+                  className="bg-white rounded-xl p-3 border border-blue-100 space-y-1"
                 >
-                  <div className="text-xs font-bold text-gray-900 leading-snug">
+                  <div className="text-xs font-semibold text-stone-900 leading-relaxed">
                     {msg.message}
                   </div>
                   <div className="flex items-center justify-between text-[10px] text-blue-700">
                     <span>
-                      From {msg.senderName} ({msg.senderRole})
-                      {msg.orderNumber ? ` · Order ${msg.orderNumber}` : ''}
+                      {msg.senderName}
+                      {msg.orderNumber ? ` · ${msg.orderNumber}` : ''}
                     </span>
                     <span className="font-mono">
                       {new Date(msg.createdAt).toLocaleTimeString([], {
@@ -959,35 +1132,35 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
                   'Message acknowledged.'
                 )
               }
-              className="w-full min-h-[40px] py-2 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
+              className="w-full min-h-[42px] rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
             >
               <CheckCheck className="w-4 h-4" />
-              <span>{bi(lang, 'OK, Got It', 'ٹھیک ہے، پڑھ لیا')}</span>
+              <span>{bi(lang, 'OK, Got It', 'ٹھیک ہے')}</span>
             </button>
           </div>
         )}
 
-        {/* Live Order Tracker Pill Strip (Mobile Order Status) */}
+        {/* Sleek Live Order Status Strip */}
         {activeOrders.length > 0 && (
-          <div className="bg-white border border-blue-200 rounded-2xl p-3 space-y-1.5">
-            <div className="flex items-center justify-between text-[11px] font-bold text-blue-900">
-              <span>{bi(lang, 'Live Order Status', 'آرڈر کی لائیو صورتحال')}</span>
-              <span className="font-mono text-gray-500">{activeOrders.length} active</span>
+          <div className="bg-white border border-stone-200/80 rounded-2xl p-3 space-y-2 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+            <div className="flex items-center justify-between text-[11px] font-bold text-stone-800">
+              <span>{bi(lang, 'Live Orders', 'لائیو آرڈرز')}</span>
+              <span className="font-mono text-stone-400">{activeOrders.length}</span>
             </div>
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               {activeOrders.slice(0, 3).map((ord) => {
                 const statusInfo =
                   ord.status === 'pending_staff'
-                    ? { label: bi(lang, 'Sent · Awaiting Staff', 'موصول · تصدیق کا انتظار'), cls: 'bg-blue-100 text-blue-800' }
+                    ? { label: bi(lang, 'Sent to Staff', 'اسٹاف کو بھیج دیا'), cls: 'bg-blue-50 text-blue-700' }
                     : ord.status === 'in_kitchen'
-                    ? { label: bi(lang, 'Preparing in Kitchen', 'کچن میں تیار ہو رہا ہے'), cls: 'bg-amber-100 text-amber-800' }
+                    ? { label: bi(lang, 'Cooking Now', 'تیار ہو رہا ہے'), cls: 'bg-amber-50 text-amber-800' }
                     : ord.status === 'ready'
-                    ? { label: bi(lang, 'Ready to Serve!', 'تیار ہے! ابھی آ رہا ہے'), cls: 'bg-emerald-100 text-emerald-800' }
-                    : { label: bi(lang, 'Served', 'پیش کر دیا گیا'), cls: 'bg-gray-100 text-gray-700' };
+                    ? { label: bi(lang, 'Ready!', 'تیار ہے!'), cls: 'bg-emerald-50 text-emerald-700' }
+                    : { label: bi(lang, 'Served', 'پیش کر دیا'), cls: 'bg-stone-100 text-stone-600' };
                 return (
-                  <div key={ord.id} className="flex items-center justify-between text-[11px] gap-2">
-                    <span className="font-mono font-bold text-gray-700">{ord.orderNumber}</span>
-                    <span className={`px-2 py-0.5 rounded-md font-bold ${statusInfo.cls}`}>
+                  <div key={ord.id} className="flex items-center justify-between text-xs gap-2">
+                    <span className="font-mono font-bold text-stone-700">{ord.orderNumber}</span>
+                    <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${statusInfo.cls}`}>
                       {statusInfo.label}
                     </span>
                   </div>
@@ -996,56 +1169,42 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
             </div>
           </div>
         )}
+
+        {/* Offline / WiFi Strip */}
         {!effectiveOnline && (
-          <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3 space-y-2">
-            <div className="flex items-start gap-2">
-              <WifiOff className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-              <div className="min-w-0 flex-1">
-                <div className="text-xs font-extrabold text-amber-950">
-                  {bi(
-                    lang,
-                    'No WiFi / Internet — Browsing Offline',
-                    'وائی فائی یا انٹرنیٹ بند ہے — مینو بغیر وائی فائی چل رہا ہے'
-                  )}
-                </div>
-                <p className="text-[11px] text-amber-900 leading-snug mt-0.5">
-                  {lang === 'ur'
-                    ? 'اپنا موبائل انٹرنیٹ آن کریں، یا نیچے سے وائی فائی کا پاسورڈ لے کر کنیکٹ کریں۔'
-                    : lang === 'en'
-                    ? 'Menu works without WiFi! To send live orders, turn on Mobile Internet OR connect WiFi using password.'
-                    : 'Turn on Mobile Internet OR get WiFi Password below · انٹرنیٹ آن کریں یا وائی فائی پاسورڈ لیں'}
-                </p>
+          <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <WifiOff className="w-4 h-4 text-amber-700 shrink-0" />
+              <div className="text-xs font-bold text-amber-950 truncate">
+                {bi(lang, 'Offline Mode', 'انٹرنیٹ بند ہے')}
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={() => setConnectPromptOpen(true)}
-                className="py-1.5 px-2.5 rounded-lg bg-[#8B1E3F] text-white text-[11px] font-bold inline-flex items-center justify-center gap-1"
+                className="px-3 py-1.5 rounded-xl bg-[#8B1E3F] text-white text-[11px] font-bold inline-flex items-center gap-1"
               >
                 <KeyRound className="w-3 h-3" />
-                <span>{bi(lang, 'WiFi Password Lain', 'پاسورڈ لیں')}</span>
+                <span>{bi(lang, 'WiFi', 'وائی فائی')}</span>
               </button>
               <button
                 type="button"
                 onClick={handleRetryInternet}
                 disabled={checkingNet}
-                className="py-1.5 px-2.5 rounded-lg bg-white border border-amber-300 text-amber-950 text-[11px] font-bold inline-flex items-center justify-center gap-1"
+                className="p-2 rounded-xl bg-white border border-amber-300 text-amber-900"
+                aria-label="Retry internet"
               >
-                <RefreshCw className={`w-3 h-3 ${checkingNet ? 'animate-spin' : ''}`} />
-                <span>{bi(lang, 'Check Internet', 'انٹرنیٹ چیک')}</span>
+                <RefreshCw className={`w-3.5 h-3.5 ${checkingNet ? 'animate-spin' : ''}`} />
               </button>
             </div>
           </div>
         )}
 
+        {/* Waiter Arrival Verification Card */}
         {table.waiterCall.arrived &&
           table.waiterCall.guestConfirmed === null && (() => {
             const wName = table.waiterCall.arrivedByStaffName || 'Waiter';
-            const wCode =
-              table.waiterCall.arrivedByEmployeeCode ||
-              table.waiterCall.arrivedByStaffId ||
-              'STAFF';
             const wPhoto = table.waiterCall.arrivedByPhotoUrl;
             const initials = wName
               .split(/\s+/)
@@ -1054,8 +1213,8 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
               .join('');
 
             return (
-              <div className="bg-emerald-50 border-2 border-emerald-300 rounded-2xl p-3.5 space-y-2.5 shadow-xs">
-                <div className="flex items-start gap-3">
+              <div className="bg-emerald-50 border border-emerald-300 rounded-2xl p-3.5 space-y-3 shadow-xs">
+                <div className="flex items-center gap-3">
                   {wPhoto ? (
                     <img
                       src={wPhoto}
@@ -1068,24 +1227,11 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
                     </div>
                   )}
                   <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-xs font-extrabold text-emerald-950">
-                        {bi(
-                          lang,
-                          `Waiter ${wName} is coming / arrived!`,
-                          `ویٹر ${wName} آپ کی میز پر آ رہے ہیں!`
-                        )}
-                      </span>
-                      <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-800 text-white">
-                        ID: {wCode}
-                      </span>
+                    <div className="text-xs font-extrabold text-emerald-950">
+                      {bi(lang, `${wName} is on the way`, `${wName} آ رہے ہیں`)}
                     </div>
-                    <p className="text-[11px] text-emerald-900 mt-0.5">
-                      {bi(
-                        lang,
-                        'Has this waiter reached your table? Confirm below.',
-                        'کیا یہ ویٹر آپ کی ٹیبل پر پہنچ گیا ہے؟ ہاں یا نہیں پر کلک کریں۔'
-                      )}
+                    <p className="text-[11px] text-emerald-800">
+                      {bi(lang, 'Confirm when they reach your table', 'پہنچنے پر تصدیق کریں')}
                     </p>
                   </div>
                 </div>
@@ -1099,14 +1245,12 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
                         { tableId: table.id, confirmed: true },
                         'Waiter arrival confirmed!'
                       );
-                      if (res.ok) {
-                        setActiveTab('waiter');
-                      }
+                      if (res.ok) setActiveTab('waiter');
                     }}
-                    className="min-h-[42px] py-2 px-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                    className="min-h-[42px] rounded-xl bg-emerald-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
                   >
                     <Check className="w-3.5 h-3.5" />
-                    <span>{bi(lang, 'Yes, Arrived', 'ہاں، آ گئے')}</span>
+                    <span>{bi(lang, 'Arrived', 'آ گئے')}</span>
                   </button>
                   <button
                     type="button"
@@ -1118,48 +1262,40 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
                         'Waiter alerted again!'
                       )
                     }
-                    className="min-h-[42px] py-2 px-3 rounded-xl bg-white border border-red-300 text-red-700 hover:bg-red-50 text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                    className="min-h-[42px] rounded-xl bg-white border border-red-200 text-red-700 text-xs font-bold inline-flex items-center justify-center gap-1.5"
                   >
                     <X className="w-3.5 h-3.5" />
-                    <span>{bi(lang, 'No, Not Yet', 'نہیں، ابھی نہیں')}</span>
+                    <span>{bi(lang, 'Not Yet', 'ابھی نہیں')}</span>
                   </button>
                 </div>
               </div>
             );
           })()}
 
+        {/* Pending Offline Orders Strip */}
         {tablePendingOrders.length > 0 && (
-          <div className="bg-sky-50 border border-sky-200 rounded-2xl p-3 space-y-2">
-            <div className="flex items-center justify-between gap-2">
+          <div className="bg-sky-50 border border-sky-200 rounded-2xl p-3 flex items-center justify-between gap-2">
+            <div className="min-w-0">
               <div className="text-xs font-bold text-sky-950">
                 {bi(
                   lang,
-                  `${tablePendingOrders.length} Saved Order Waiting`,
-                  `${tablePendingOrders.length} محفوظ آرڈر بھیجنے کے لیے تیار`
+                  `${tablePendingOrders.length} Saved Order`,
+                  `${tablePendingOrders.length} محفوظ آرڈر`
                 )}
               </div>
-              <span className="text-xs font-mono font-bold text-sky-900">
+              <div className="text-[11px] font-mono text-sky-800">
                 {currency}
                 {tablePendingOrders.reduce((s, o) => s + o.total, 0)}
-              </span>
+              </div>
             </div>
-            <p className="text-[11px] text-sky-900">
-              {bi(
-                lang,
-                'Connect WiFi or Mobile Data to send this order automatically.',
-                'وائی فائی یا موبائل انٹرنیٹ آن کرتے ہی یہ آرڈر کچن میں چلا جائے گا۔'
-              )}
-            </p>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => setConnectPromptOpen(true)}
-                className="flex-1 py-1.5 px-2.5 rounded-lg bg-sky-700 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1"
-              >
-                <Send className="w-3 h-3" />
-                <span>{bi(lang, 'Connect & Send', 'کنیکٹ کر کے بھیجیں')}</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => setConnectPromptOpen(true)}
+              className="px-3 py-2 rounded-xl bg-sky-700 text-white text-xs font-bold inline-flex items-center gap-1.5"
+            >
+              <Send className="w-3.5 h-3.5" />
+              <span>{bi(lang, 'Send', 'بھیجیں')}</span>
+            </button>
           </div>
         )}
 
@@ -1196,11 +1332,11 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
             groupedBySubCategory={groupedBySubCategory}
             getDealCartQty={getDealCartQty}
             addDealToCart={addDealToCart}
+            updateCartQty={updateCartQty}
             getSize={getSize}
             setSelectedSizes={setSelectedSizes}
             getCartQty={getCartQty}
             addToCart={addToCart}
-            updateCartQty={updateCartQty}
           />
         )}
 
@@ -1325,61 +1461,49 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
             apiCall={apiCall}
           />
         )}
+          </>
+        )}
       </div>
 
-      {/* Sticky Cart & Live Bill Bar above Bottom Dock */}
-      {cartSummary.count > 0 && (activeTab === 'home' || activeTab === 'menu') && (
-        <div className="px-3.5 py-2.5 bg-white border-t border-gray-200 flex items-center justify-between gap-2 shrink-0">
-          <div className="min-w-0">
-            <div className="text-[11px] text-gray-500 flex items-center gap-1.5">
-              <span>
-                {cartSummary.count} {bi(lang, 'items', 'اشیاء')}
-              </span>
-              {cartSummary.discountTotal > 0 && (
-                <span className="text-emerald-700 font-semibold">
-                  · -{currency}
-                  {cartSummary.discountTotal}
-                </span>
-              )}
-            </div>
-            <div className="text-sm font-extrabold font-mono text-gray-900">
-              {bi(lang, 'Bill:', 'بل:')} {currency}
-              {cartSummary.total}
-            </div>
-            {billSubtotal > 0 && (
-              <div className="text-[10px] text-gray-500 font-mono truncate">
-                {bi(lang, 'With table bill:', 'کل ٹیبل بل:')} {currency}
-                {billSubtotal + cartSummary.total}
-              </div>
-            )}
-          </div>
+      {/* Floating Cart CTA Bar */}
+      {!isGuestLocked && cartSummary.count > 0 && (activeTab === 'home' || activeTab === 'menu') && (
+        <div className="px-4 py-2.5 bg-gradient-to-t from-[#F7F5F2] via-[#F7F5F2]/95 to-transparent shrink-0">
           <button
+            type="button"
             onClick={() => setCartOpen(true)}
-            className="px-3.5 py-2.5 rounded-xl bg-[#8B1E3F] hover:bg-[#731834] text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
+            className="w-full min-h-[50px] px-4 rounded-2xl bg-[#8B1E3F] hover:bg-[#731834] active:scale-[0.99] transition-all text-white shadow-lg shadow-[#8B1E3F]/25 flex items-center justify-between gap-3"
           >
-            <ShoppingBag className="w-3.5 h-3.5" />
-            <span>
-              {lang === 'ur'
-                ? 'بل دیکھیں اور کنفرم کریں'
-                : lang === 'en'
-                ? 'View Bill & Confirm'
-                : 'View Bill · بل دیکھیں'}
-            </span>
+            <div className="flex items-center gap-2.5">
+              <span className="w-7 h-7 rounded-xl bg-white/20 text-xs font-mono font-extrabold flex items-center justify-center">
+                {cartSummary.count}
+              </span>
+              <span className="text-xs font-bold">
+                {bi(lang, 'View Cart', 'آرڈر دیکھیں')}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-mono font-extrabold tabular-nums">
+                {currency}
+                {cartSummary.total}
+              </span>
+              <ShoppingBag className="w-4 h-4 opacity-90" />
+            </div>
           </button>
         </div>
       )}
 
-      {/* 6-Icon Smartphone Bottom Dock */}
+      {/* Clean Native Mobile Bottom Tab Dock */}
+      {!isGuestLocked && (
       <nav
         aria-label="Guest mobile navigation"
-        className="grid grid-cols-6 bg-white border-t border-gray-200 h-16 shrink-0"
+        className="grid grid-cols-6 bg-white/95 backdrop-blur-md border-t border-stone-200/80 h-[62px] px-1 shrink-0"
       >
         {(
           [
             { id: 'home', en: 'Home', ur: 'ہوم', icon: Home },
             { id: 'menu', en: 'Menu', ur: 'مینو', icon: UtensilsCrossed },
-            { id: 'zone', en: 'Zone', ur: 'زون', icon: Gamepad2 },
             { id: 'waiter', en: 'Waiter', ur: 'ویٹر', icon: BellRing },
+            { id: 'zone', en: 'Zone', ur: 'زون', icon: Gamepad2 },
             { id: 'review', en: 'Review', ur: 'ریویو', icon: Star },
             { id: 'pay', en: 'Pay', ur: 'بل', icon: CreditCard },
           ] as const
@@ -1389,22 +1513,31 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
           return (
             <button
               key={tab.id}
+              type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors ${
-                active ? 'text-[#8B1E3F]' : 'text-gray-500 hover:text-gray-900'
+              className={`flex flex-col items-center justify-center gap-1 transition-colors ${
+                active ? 'text-[#8B1E3F]' : 'text-stone-400 hover:text-stone-700'
               }`}
             >
-              <Icon className="w-4 h-4" />
-              <span className="leading-tight">
-                {lang === 'ur' ? tab.ur : tab.en}
+              <span
+                className={`px-3 py-1 rounded-full transition-colors ${
+                  active ? 'bg-[#8B1E3F]/10' : ''
+                }`}
+              >
+                <Icon className="w-[18px] h-[18px]" />
               </span>
-              {lang === 'bilingual' && (
-                <span className="text-[9px] leading-none opacity-80">{tab.ur}</span>
-              )}
+              <span
+                className={`text-[10px] font-bold leading-none ${
+                  isUrOnly ? 'font-urdu text-[11px] leading-[1.4]' : ''
+                }`}
+              >
+                {isUrOnly ? tab.ur : tab.en}
+              </span>
             </button>
           );
         })}
       </nav>
+      )}
 
       {cartOpen && (
         <GuestCartSheet
@@ -1442,45 +1575,44 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
       )}
 
       {messagesOpen && (
-        <div className="absolute inset-0 z-40 bg-black/45 flex items-end sm:items-center justify-center p-3">
-          <div className="w-full max-w-sm bg-white rounded-2xl border border-gray-200 shadow-xl overflow-hidden max-h-[82%] flex flex-col">
-            <div className="px-4 py-3 bg-blue-600 text-white flex items-center justify-between">
-              <div className="text-xs font-extrabold flex items-center gap-1.5">
-                <MessageSquare className="w-4 h-4" />
-                <span>{bi(lang, 'Messages & Order Alerts', 'پیغامات اور آرڈر الرٹس')}</span>
+        <div className="absolute inset-0 z-40 bg-black/45 backdrop-blur-[1px] flex items-end sm:items-center justify-center sm:p-3">
+          <div className="w-full max-w-md bg-white rounded-t-3xl sm:rounded-3xl border border-stone-200 shadow-2xl overflow-hidden max-h-[82%] flex flex-col">
+            <div className="pt-2.5 pb-1 flex justify-center sm:hidden">
+              <div className="w-10 h-1 rounded-full bg-stone-300" />
+            </div>
+            <div className="px-4 py-3 border-b border-stone-100 flex items-center justify-between">
+              <div className="text-sm font-extrabold text-stone-900 flex items-center gap-2">
+                <span className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
+                  <MessageSquare className="w-4 h-4" />
+                </span>
+                <span>{bi(lang, 'Messages', 'پیغامات')}</span>
               </div>
               <button
                 type="button"
                 onClick={() => setMessagesOpen(false)}
-                className="p-1 rounded hover:bg-white/15"
+                className="w-8 h-8 rounded-full bg-stone-100 flex items-center justify-center text-stone-600"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="p-3.5 overflow-y-auto space-y-2.5 flex-1">
+            <div className="p-4 overflow-y-auto space-y-2.5 flex-1">
               {tableMessages.length === 0 ? (
-                <div className="py-8 text-center text-xs text-gray-500">
-                  {bi(
-                    lang,
-                    'No messages from staff yet. Any personal update from the counter appears here live.',
-                    'ابھی تک اسٹاف کا کوئی ذاتی پیغام نہیں آیا۔ کاؤنٹر سے آنے والا ہر پیغام یہاں نظر آئے گا۔'
-                  )}
+                <div className="py-10 text-center text-xs text-stone-400">
+                  {bi(lang, 'No messages from staff yet.', 'ابھی کوئی پیغام نہیں آیا۔')}
                 </div>
               ) : (
                 tableMessages.map((m) => (
                   <div
                     key={m.id}
-                    className={`p-3 rounded-xl border text-xs space-y-1 ${
+                    className={`p-3.5 rounded-2xl border text-xs space-y-1 ${
                       m.readByGuest
-                        ? 'bg-gray-50 border-gray-200'
-                        : 'bg-blue-50 border-blue-400'
+                        ? 'bg-stone-50 border-stone-200/70'
+                        : 'bg-blue-50 border-blue-300'
                     }`}
                   >
-                    <div className="font-bold text-gray-900">{m.message}</div>
-                    <div className="flex items-center justify-between text-[10px] text-gray-500">
-                      <span>
-                        {m.senderName} ({m.senderRole})
-                      </span>
+                    <div className="font-bold text-stone-900 leading-relaxed">{m.message}</div>
+                    <div className="flex items-center justify-between text-[10px] text-stone-500">
+                      <span>{m.senderName}</span>
                       <span className="font-mono">
                         {new Date(m.createdAt).toLocaleTimeString([], {
                           hour: '2-digit',
@@ -1493,14 +1625,14 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
               )}
             </div>
             {unreadTableMessages.length > 0 && (
-              <div className="p-3 border-t border-gray-200 bg-gray-50">
+              <div className="p-3.5 border-t border-stone-100 bg-white">
                 <button
                   type="button"
                   onClick={async () => {
                     await apiCall('/api/guest/messages/read', 'POST', { tableId: table.id });
                     setMessagesOpen(false);
                   }}
-                  className="w-full py-2.5 rounded-xl bg-blue-600 text-white text-xs font-bold"
+                  className="w-full min-h-[44px] rounded-xl bg-blue-600 text-white text-xs font-bold"
                 >
                   {bi(lang, 'Mark All Read', 'سب پڑھ لیے')}
                 </button>
@@ -1514,22 +1646,22 @@ export const GuestMobileView: React.FC<GuestMobileViewProps> = ({
 
   if (phoneFrame) {
     return (
-      <div className="mx-auto w-full max-w-[384px] h-[740px] bg-gray-900 rounded-[42px] p-3 shadow-xl border border-gray-800 flex flex-col">
+      <div className="mx-auto w-full max-w-[384px] h-[740px] bg-stone-900 rounded-[42px] p-3 shadow-xl border border-stone-800 flex flex-col">
         <div className="h-5 flex items-center justify-center shrink-0 mb-1.5">
-          <div className="w-20 h-1.5 rounded-full bg-gray-700" />
+          <div className="w-20 h-1.5 rounded-full bg-stone-700" />
         </div>
         <div className="flex-1 min-h-0 rounded-[30px] overflow-hidden bg-white">
           {shellContent}
         </div>
         <div className="h-4 flex items-center justify-center shrink-0 mt-1.5">
-          <div className="w-24 h-1 rounded-full bg-gray-700" />
+          <div className="w-24 h-1 rounded-full bg-stone-700" />
         </div>
       </div>
     );
   }
 
   return (
-    <div className="max-w-md mx-auto h-[calc(100vh-5rem)] bg-white rounded-2xl border border-gray-200 overflow-hidden shadow-sm">
+    <div className="max-w-[430px] mx-auto h-[100dvh] sm:h-[calc(100dvh-2.5rem)] bg-[#F7F5F2] sm:rounded-[32px] sm:border sm:border-stone-200/90 overflow-hidden sm:shadow-xl">
       {shellContent}
     </div>
   );

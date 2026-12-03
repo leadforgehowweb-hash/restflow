@@ -1,7 +1,9 @@
+import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { DEFAULT_PAYROLL_RULES, RoleId } from '../../src/types/restaurant';
+import { generateTablePin } from './crypto';
 import { createInitialState } from './seedData';
 import { InternalRestaurantState } from './types';
 
@@ -118,6 +120,25 @@ export function migrateParsedState(
             parsed.tableZones.push(t.zone);
             zoneSet.add(t.zone);
             migrated = true;
+          }
+          if (!t.tablePin || !/^\d{4}$/.test(t.tablePin)) {
+            t.tablePin = generateTablePin();
+            migrated = true;
+          }
+          if (!t.guestSessionNonce) {
+            t.guestSessionNonce = crypto.randomBytes(6).toString('hex');
+            migrated = true;
+          }
+          if (typeof t.guestAccessEpoch !== 'number') {
+            t.guestAccessEpoch = 1;
+            migrated = true;
+          }
+          if (typeof t.guestAccessLocked !== 'boolean') {
+            t.guestAccessLocked = false;
+            migrated = true;
+          }
+          if (t.guestCheckInRequest === undefined) {
+            t.guestCheckInRequest = null;
           }
         }
         if (parsed.settings && (!parsed.settings.brandName || parsed.settings.brandName === 'WebSoln Labs')) {
@@ -541,6 +562,10 @@ export function migrateParsedState(
         }
         if (parsed.settings && typeof parsed.settings.strictDeviceLock !== 'boolean') {
           parsed.settings.strictDeviceLock = true;
+          migrated = true;
+        }
+        if (parsed.settings && typeof parsed.settings.requireTableSessionLock !== 'boolean') {
+          parsed.settings.requireTableSessionLock = true;
           migrated = true;
         }
         if (parsed.rolePermissions) {

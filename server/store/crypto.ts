@@ -91,6 +91,49 @@ export function verifyDeviceCookieToken(
   }
 }
 
+export function generateTablePin(): string {
+  return String(crypto.randomInt(1000, 10000));
+}
+
+export function signGuestToken(tableId: string, sessionId: string, accessNonce: string): string {
+  const issuedAt = Date.now();
+  const payload = Buffer.from(
+    JSON.stringify({ tableId, sessionId, accessNonce, issuedAt })
+  ).toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+export function verifyGuestToken(
+  token: string
+): { tableId: string; sessionId: string; accessNonce: string; issuedAt: number } | null {
+  if (!token || !token.includes('.')) return null;
+  const [payload, sig] = token.split('.');
+  if (!payload || !sig) return null;
+  const expectedSig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expectedSig);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    if (
+      typeof parsed.tableId === 'string' &&
+      typeof parsed.sessionId === 'string' &&
+      typeof parsed.accessNonce === 'string'
+    ) {
+      return {
+        tableId: parsed.tableId,
+        sessionId: parsed.sessionId,
+        accessNonce: parsed.accessNonce,
+        issuedAt: Number(parsed.issuedAt || 0),
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export function sanitizePhotoUrl(raw: unknown): string | null | undefined {
   if (raw === undefined) return undefined;
   if (raw === null || raw === '') return null;
@@ -107,3 +150,4 @@ export function sanitizePhotoUrl(raw: unknown): string | null | undefined {
   }
   return undefined;
 }
+

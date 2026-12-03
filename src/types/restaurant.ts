@@ -155,6 +155,13 @@ export interface RestaurantFeedback {
   createdAt: number;
 }
 
+export interface TableCheckInRequest {
+  requestId?: string;
+  guestCount?: number;
+  requestedAt: number;
+  status: 'pending' | 'approved' | 'declined';
+}
+
 export interface TableState {
   id: string;
   number: number;
@@ -168,6 +175,12 @@ export interface TableState {
   seatedAt: number | null;
   qrActive: boolean;
   currentSessionId: string;
+  tablePin?: string;
+  guestSessionNonce?: string;
+  guestAccessEpoch?: number;
+  guestAccessLocked?: boolean;
+  guestCheckInRequest?: TableCheckInRequest | null;
+  approvedCheckInRequestId?: string | null;
   waiterCall: WaiterCall;
   rewards: {
     points: number;
@@ -628,6 +641,7 @@ export interface RestaurantSettings {
   payrollRules: PayrollRuleSettings;
   adminPasscodeConfigured?: boolean;
   strictDeviceLock?: boolean;
+  requireTableSessionLock?: boolean;
   inventoryDefaultsSeededV2?: boolean;
   gstPct?: number;
   serviceChargePct?: number;

@@ -1,11 +1,17 @@
 import React, { useMemo, useState } from 'react';
 import {
   ArrowRightLeft,
+  Check,
   Clock,
   ExternalLink,
+  KeyRound,
+  Lock,
   Printer,
   QrCode,
   Receipt,
+  RefreshCw,
+  ShieldCheck,
+  Unlock,
   UserCheck,
   Users,
   X,
@@ -37,6 +43,7 @@ interface TableDetailDrawerProps {
   currency: string;
   gstPct: number;
   serviceChargePct: number;
+  requireTableSessionLock?: boolean;
   hasPermission: (p: Permission) => boolean;
   apiCall: ApiCallFn;
   formatTimer: (ms: number | null) => string;
@@ -57,6 +64,7 @@ export const TableDetailDrawer: React.FC<TableDetailDrawerProps> = ({
   currency,
   gstPct,
   serviceChargePct,
+  requireTableSessionLock = true,
   hasPermission,
   apiCall,
   formatTimer,
@@ -159,6 +167,151 @@ export const TableDetailDrawer: React.FC<TableDetailDrawerProps> = ({
               </button>
             </div>
           </div>
+        </div>
+
+        {/* Table QR Security & Anti-Fake Control */}
+        <div className="border border-gray-200 rounded-xl p-4 bg-white space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-gray-900">
+              <ShieldCheck className="w-4 h-4 text-[#8B1E3F]" />
+              <span>Table QR Lock &amp; Anti-Fake Control</span>
+            </div>
+            <span
+              className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                !requireTableSessionLock
+                  ? 'bg-amber-100 text-amber-800'
+                  : selectedTable.guestAccessLocked
+                  ? 'bg-red-100 text-red-700'
+                  : selectedTable.status === 'free'
+                  ? 'bg-gray-100 text-gray-700'
+                  : 'bg-emerald-100 text-emerald-800'
+              }`}
+            >
+              {!requireTableSessionLock
+                ? 'Lock Off'
+                : selectedTable.guestAccessLocked
+                ? 'Paused'
+                : selectedTable.status === 'free'
+                ? 'Locked (Free)'
+                : 'Seated Active'}
+            </span>
+          </div>
+
+          <div className="flex items-center justify-between gap-3 p-3 rounded-lg bg-gray-50 border border-gray-200">
+            <div>
+              <div className="text-[11px] text-gray-500">
+                Current Table Code (give to seated guest)
+              </div>
+              <div className="text-xl font-extrabold font-mono tracking-widest text-gray-900 flex items-center gap-2 mt-0.5">
+                <KeyRound className="w-4 h-4 text-[#8B1E3F]" />
+                <span>{selectedTable.tablePin || '----'}</span>
+              </div>
+            </div>
+            <div className="text-right text-[11px] text-gray-500">
+              <div>Lock Epoch</div>
+              <div className="font-mono font-bold text-gray-800">
+                #{selectedTable.guestAccessEpoch || 1}
+              </div>
+            </div>
+          </div>
+
+          {selectedTable.guestCheckInRequest?.status === 'pending' && (
+            <div className="p-3 rounded-lg bg-amber-50 border border-amber-300 space-y-2">
+              <div className="text-xs font-bold text-amber-950">
+                Guest asking to unlock {selectedTable.label} (
+                {selectedTable.guestCheckInRequest.guestCount} guests)
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={!hasPermission('floor:manage')}
+                  onClick={() =>
+                    apiCall(
+                      `/api/tables/${selectedTable.id}/checkin-decision`,
+                      'POST',
+                      { approve: true },
+                      `${selectedTable.label} approved for seated guest.`
+                    )
+                  }
+                  className="flex-1 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center justify-center gap-1 disabled:opacity-40"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Approve &amp; Seat</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!hasPermission('floor:manage')}
+                  onClick={() =>
+                    apiCall(
+                      `/api/tables/${selectedTable.id}/checkin-decision`,
+                      'POST',
+                      { approve: false },
+                      `Declined empty table unlock for ${selectedTable.label}.`
+                    )
+                  }
+                  className="px-3 py-1.5 rounded-lg border border-red-200 bg-white hover:bg-red-50 text-red-700 text-xs font-bold inline-flex items-center gap-1 disabled:opacity-40"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Decline</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={!hasPermission('floor:manage')}
+              onClick={() =>
+                apiCall(
+                  `/api/tables/${selectedTable.id}/rotate-lock`,
+                  'POST',
+                  { lockOnly: false },
+                  `New PIN generated for ${selectedTable.label}; old guest phones locked out.`
+                )
+              }
+              className="py-2 px-2.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-[11px] font-bold text-gray-800 inline-flex items-center justify-center gap-1.5 disabled:opacity-40"
+            >
+              <RefreshCw className="w-3.5 h-3.5 text-[#8B1E3F]" />
+              <span>New Code / Kick Old</span>
+            </button>
+            <button
+              type="button"
+              disabled={!hasPermission('floor:manage')}
+              onClick={() =>
+                apiCall(
+                  `/api/tables/${selectedTable.id}/rotate-lock`,
+                  'POST',
+                  selectedTable.guestAccessLocked
+                    ? { unlock: true }
+                    : { lockOnly: true },
+                  selectedTable.guestAccessLocked
+                    ? `${selectedTable.label} QR resumed.`
+                    : `${selectedTable.label} QR paused & old phones locked.`
+                )
+              }
+              className={`py-2 px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-40 ${
+                selectedTable.guestAccessLocked
+                  ? 'bg-emerald-700 hover:bg-emerald-800 text-white'
+                  : 'border border-red-200 bg-red-50 hover:bg-red-100 text-red-700'
+              }`}
+            >
+              {selectedTable.guestAccessLocked ? (
+                <>
+                  <Unlock className="w-3.5 h-3.5" />
+                  <span>Resume QR</span>
+                </>
+              ) : (
+                <>
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>Pause / Lock QR</span>
+                </>
+              )}
+            </button>
+          </div>
+          <p className="text-[10px] text-gray-500">
+            Freeing or paying a table automatically changes this code and blocks previously scanned phones from ordering at home.
+          </p>
         </div>
 
         <div className="space-y-3">

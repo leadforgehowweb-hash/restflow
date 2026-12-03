@@ -62,6 +62,20 @@ export const FloorView: React.FC<FloorViewProps> = ({
     [state.tables]
   );
 
+  const pendingCheckInTables = useMemo(
+    () =>
+      state.tables
+        .filter((t) => t.guestCheckInRequest?.status === 'pending')
+        .sort(
+          (a, b) =>
+            (a.guestCheckInRequest?.requestedAt || 0) -
+            (b.guestCheckInRequest?.requestedAt || 0)
+        ),
+    [state.tables]
+  );
+
+  const requireTableSessionLock = state.settings.requireTableSessionLock !== false;
+
   const selectedTable: TableState | null = useMemo(
     () => state.tables.find((t) => t.id === selectedTableId) || null,
     [state.tables, selectedTableId]
@@ -101,6 +115,7 @@ export const FloorView: React.FC<FloorViewProps> = ({
           availableZones={availableZones}
           occupiedCount={occupiedCount}
           currency={currency}
+          requireTableSessionLock={requireTableSessionLock}
           hasPermission={hasPermission}
           apiCall={apiCall}
           formatTimer={formatTimer}
@@ -111,6 +126,7 @@ export const FloorView: React.FC<FloorViewProps> = ({
         <IncomingOrdersQueue
           pendingOrders={pendingOrders}
           helpTables={helpTables}
+          pendingCheckInTables={pendingCheckInTables}
           guestMessages={state.guestMessages}
           currency={currency}
           hasPermission={hasPermission}
@@ -138,6 +154,7 @@ export const FloorView: React.FC<FloorViewProps> = ({
           currency={currency}
           gstPct={state.settings.gstPct ?? 0}
           serviceChargePct={state.settings.serviceChargePct ?? 0}
+          requireTableSessionLock={requireTableSessionLock}
           hasPermission={hasPermission}
           apiCall={apiCall}
           formatTimer={formatTimer}

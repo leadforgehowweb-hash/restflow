@@ -14,6 +14,7 @@ import {
   SupplierTransaction,
   TicTacToeGame,
 } from '../../src/types/restaurant';
+import { generateTablePin } from './crypto';
 import { StoreContext } from './types';
 
 function checkTicTacToeWinner(board: ('X' | 'O' | null)[]): 'X' | 'O' | 'draw' | null {
@@ -208,6 +209,12 @@ export function createFinanceCrmService(ctx: StoreContext) {
     table.guestGroupLabel = 'Available';
     table.waiterCall = { active: false, reason: '', requestedAt: null, arrived: false, arrivedAt: null };
     table.currentSessionId = `sess-${table.id.toLowerCase()}-${Date.now().toString(36)}`;
+    table.tablePin = generateTablePin();
+    table.guestSessionNonce = crypto.randomBytes(6).toString('hex');
+    table.guestAccessEpoch = (table.guestAccessEpoch || 1) + 1;
+    table.guestAccessLocked = false;
+    table.guestCheckInRequest = null;
+    table.approvedCheckInRequestId = null;
 
     ctx.schedulePersist();
     return { ok: true, payment };

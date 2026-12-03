@@ -1,5 +1,15 @@
 import React, { useState } from 'react';
-import { AlertTriangle, BellRing, Check, CheckCircle2, Clock, MessageSquare, Smartphone, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  BellRing,
+  Check,
+  CheckCircle2,
+  Clock,
+  KeyRound,
+  MessageSquare,
+  Smartphone,
+  X,
+} from 'lucide-react';
 import { ApiCallFn } from '../../types/api';
 import { GuestMessage, Order, Permission, StaffMember, TableState } from '../../types/restaurant';
 import { URDU_WAITER_REASONS, URDU_ZONES } from '../../utils/urduGuestCopy';
@@ -13,6 +23,7 @@ interface WaiterAlertsPanelProps {
   allBroadcastAlerts: TableState[];
   awaitingGuestConfirm: TableState[];
   myPendingOrders: Order[];
+  pendingCheckInTables?: TableState[];
   guestMessages?: GuestMessage[];
   lastAcceptedDispatch: {
     tableId: string;
@@ -42,6 +53,7 @@ export const WaiterAlertsPanel: React.FC<WaiterAlertsPanelProps> = ({
   allBroadcastAlerts,
   awaitingGuestConfirm,
   myPendingOrders,
+  pendingCheckInTables = [],
   guestMessages = [],
   lastAcceptedDispatch,
   setLastAcceptedDispatch,
@@ -80,6 +92,98 @@ export const WaiterAlertsPanel: React.FC<WaiterAlertsPanelProps> = ({
           >
             <X className="w-4 h-4" />
           </button>
+        </div>
+      )}
+
+      {pendingCheckInTables.length > 0 && (
+        <div className="bg-amber-50/90 border-2 border-amber-400 rounded-xl p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-amber-200">
+            <div className="flex items-center gap-2">
+              <KeyRound className="w-4 h-4 text-amber-800 shrink-0" />
+              <div>
+                <h3 className="text-sm font-bold text-amber-950">
+                  Table QR Unlock Requests · مہمان ٹیبل کھولنے کی درخواست
+                </h3>
+                <p className="text-[11px] text-amber-800">
+                  Verify the guest is physically seated at the table before approving.
+                </p>
+              </div>
+            </div>
+            <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-amber-700 text-white shrink-0">
+              {pendingCheckInTables.length}
+            </span>
+          </div>
+
+          <div className="space-y-2.5">
+            {pendingCheckInTables.map((t) => {
+              const isMyTable = t.assignedWaiterId === selectedWaiter?.id;
+              return (
+                <div
+                  key={`waiter-unlock-${t.id}`}
+                  className="p-3.5 rounded-xl bg-white border border-amber-200 space-y-2.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-sm font-extrabold text-gray-900">
+                          {t.label} ({t.id}) · {t.zone}
+                        </span>
+                        {isMyTable && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#8B1E3F] text-white">
+                            Your Table
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs text-gray-600 mt-0.5">
+                        {t.guestCheckInRequest?.guestCount || 2} guests · Code:{' '}
+                        <span className="font-mono font-bold text-gray-900">
+                          {t.tablePin || '----'}
+                        </span>
+                      </div>
+                    </div>
+                    <span className="px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 font-mono text-xs font-bold shrink-0">
+                      {formatTimer(t.guestCheckInRequest?.requestedAt || null)}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={!canManageFloor}
+                      onClick={() =>
+                        apiCall(
+                          `/api/tables/${t.id}/checkin-decision`,
+                          'POST',
+                          { approve: true, waiterId: selectedWaiter?.id },
+                          `${t.label} unlocked for seated guests!`
+                        )
+                      }
+                      className="flex-1 min-h-[42px] px-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-40"
+                    >
+                      <Check className="w-4 h-4" />
+                      <span>Approve &amp; Seat</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canManageFloor}
+                      onClick={() =>
+                        apiCall(
+                          `/api/tables/${t.id}/checkin-decision`,
+                          'POST',
+                          { approve: false },
+                          `${t.label} unlock declined (table empty).`
+                        )
+                      }
+                      className="px-3.5 min-h-[42px] rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold inline-flex items-center gap-1 disabled:opacity-40"
+                    >
+                      <X className="w-4 h-4" />
+                      <span>Empty / Decline</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 
